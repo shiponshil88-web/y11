@@ -1,0 +1,72 @@
+/**
+ * City layout (units = metres). Right-side traffic: cars keep to the RIGHT of their direction of travel.
+ *
+ * World axes: +x = East, -z = North.  Car models face -z.
+ * 7 x 7 avenue lines  ->  6 x 6 mega-blocks (plus a fringe ring of towers around the city).
+ */
+export const P = 200; // avenue pitch (node spacing)
+export const NODES = 7; // avenue lines 0..6
+export const NBLK = 6; // mega-blocks per side
+export const W = 13; // half-width of an avenue (3 lanes + median + shoulder)
+export const MED_HW = 2.0; // half-width of raised centre median
+export const LANE_W = 3.6;
+export const LANE_O = [3.8, 7.4, 11.0]; // lateral lane-centre offsets from avenue centre (0 = inner/median lane)
+export const RF = 38; // fillet radius of every block corner (no sharp corners)
+export const SLIP_W = 3.8; // slip road width
+export const CURB_H = 0.12; // low, drivable kerb (see RAMP_W: every kerb is a smooth bevel ramp)
+export const RAMP_W = 0.6; // horizontal run of the kerb bevel ramp
+export const SETBACK = 7; // sidewalk depth before building footprints
+export const HALF = ((NODES - 1) / 2) * P; // 600
+export const RING_IN = HALF + W; // 613
+export const RING_OUT = RING_IN + 110;
+export const STOP_D = 20.3; // stop line distance from node centre
+export const MEDIAN_PIECES: [number, number][] = [
+  [26, 92],
+  [108, 174],
+];
+
+export const nodeX = (i: number) => (i - 3) * P;
+export const nodeZ = (j: number) => (j - 3) * P;
+export const nodeOK = (i: number, j: number) => i >= 0 && i < NODES && j >= 0 && j < NODES;
+export const blockOK = (i: number, j: number) => i >= 0 && i < NBLK && j >= 0 && j < NBLK;
+
+/** N, E, S, W */
+export const DIRV: [number, number][] = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+];
+/** yaw (rotation.y) of a car whose forward vector is DIRV[d] */
+export const DIR_YAW = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+
+/** For a corner of a node given by signs (sx,sz) -> heading of the approach whose right-hand corner it is. */
+export function approachForCorner(sx: number, sz: number): number {
+  if (sx > 0 && sz > 0) return 0; // northbound, coming from the south
+  if (sx < 0 && sz > 0) return 1; // eastbound
+  if (sx < 0 && sz < 0) return 2; // southbound
+  return 3; // westbound
+}
+
+/** Does the right-turn slip road exist for a car approaching node (i,j) with heading d? */
+export function slipExists(i: number, j: number, d: number): boolean {
+  const rv = DIRV[(d + 1) % 4];
+  const bv = DIRV[d];
+  const sx = Math.sign(rv[0] - bv[0]);
+  const sz = Math.sign(rv[1] - bv[1]);
+  const bi = i + (sx > 0 ? 0 : -1);
+  const bj = j + (sz > 0 ? 0 : -1);
+  const ni = i + rv[0];
+  const nj = j + rv[1];
+  return blockOK(bi, bj) && nodeOK(ni, nj);
+}
+
+/* ------------------------------------------------------------------ traffic signals */
+export const SIGNAL_CYCLE = 40;
+/** 0 = green, 1 = amber, 2 = red */
+export function signalState(t: number): { ns: number; ew: number } {
+  const c = ((t % SIGNAL_CYCLE) + SIGNAL_CYCLE) % SIGNAL_CYCLE;
+  const ns = c < 15 ? 0 : c < 17.5 ? 1 : 2;
+  const ew = c >= 19 && c < 34 ? 0 : c >= 34 && c < 36.5 ? 1 : 2;
+  return { ns, ew };
+}

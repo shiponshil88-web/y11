@@ -1,0 +1,81 @@
+import { clamp } from './math';
+
+export interface AudioRig {
+  ctx: AudioContext;
+  master: GainNode;
+  o1: OscillatorNode;
+  o2: OscillatorNode;
+  lp: BiquadFilterNode;
+  eg: GainNode;
+  wind: { g: GainNode; fl: BiquadFilterNode };
+  skid: { g: GainNode; fl: BiquadFilterNode };
+}
+
+export function initAudio(muted: boolean): AudioRig | null {
+  const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AC) return null;
+  const ctx = new AC();
+  const master = ctx.createGain();
+  master.gain.value = muted ? 0 : 0.5;
+  master.connect(ctx.destination);
+  const o1 = ctx.createOscillator(); o1.type = 'sawtooth';
+  const o2 = ctx.createOscillator(); o2.type = 'square';
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520;
+  const eg = ctx.createGain(); eg.gain.value = 0;
+  o1.connect(lp); o2.connect(lp); lp.connect(eg); eg.connect(master);
+  o1.start(); o2.start();
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const mk = (type: BiquadFilterType, f: number, q?: number) => {
+    const s = ctx.createBufferSource();
+    s.buffer = buf; s.loop = true;
+    const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; if (q) fl.Q.value = q;
+    const g = ctx.createGain(); g.gain.value = 0;
+    s.connect(fl); fl.connect(g); g.connect(master); s.start();
+    return { g, fl };
+  };
+  const wind = mk('bandpass', 500, 0.6), skid = mk('bandpass', 1500, 4);
+  return { ctx, master, o1, o2, lp, eg, wind, skid };
+}
+
+export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump') {
+  if (!audio) return;
+  const { ctx, master } = audio, t = ctx.currentTime;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.connect(g); g.connect(master);
+  if (kind === 'near') {
+    o.type = 'sine';
+    o.frequency.setValueAtTime(600, t); o.frequency.exponentialRampToValueAtTime(1400, t + 0.15);
+    g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.start(t); o.stop(t + 0.22);
+  } else if (kind === 'bump') {
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.2);
+    g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    o.start(t); o.stop(t + 0.28);
+  } else {
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.4);
+    g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    o.start(t); o.stop(t + 0.5);
+  }
+}
+
+export function updateAudio(
+  audio: AudioRig | null,
+  o: { throttle: number; gear: number; kmh: number; playing: boolean; speed: number; maxSpeed: number; skid: number }
+) {
+  if (!audio) return;
+  const t = audio.ctx.currentTime;
+  const frac = o.gear ? clamp((o.kmh - (o.gear - 1) * 50) / 50, 0, 1.2) : 0;
+  const f = 46 + (0.2 + frac * 0.8) * 90 + o.gear * 4;
+  audio.o1.frequency.setTargetAtTime(f, t, 0.05);
+  audio.o2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
+  audio.lp.frequency.setTargetAtTime(380 + frac * 700 + o.throttle * 300, t, 0.08);
+  audio.eg.gain.setTargetAtTime(o.playing ? 0.05 + o.throttle * 0.05 : 0.03, t, 0.1);
+  audio.wind.fl.frequency.setTargetAtTime(300 + o.speed * 8, t, 0.2);
+  audio.wind.g.gain.setTargetAtTime(clamp(o.speed / o.maxSpeed, 0, 1) * 0.05, t, 0.2);
+  audio.skid.g.gain.setTargetAtTime(clamp(o.skid, 0, 1) * 0.05, t, 0.06);
+  audio.skid.fl.frequency.setTargetAtTime(1200 + o.speed * 12, t, 0.1);
+}

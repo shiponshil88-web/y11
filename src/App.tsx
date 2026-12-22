@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { startGame } from './game/engine';
+import { bridge } from './game/shared';
+import { NODES, nodeX, nodeZ } from './game/config';
+
+const Kbd = ({ children }: { children: React.ReactNode }) => (
+  <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
+);
+
+/* ------------------------------------------------------------------ full-screen interactive city map */
+const AVE_LETTERS = 'ABCDEFG';
+const SUF = ['ST', 'ND', 'RD'];
+
+function MapOverlay({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const zoomLabel = useRef<HTMLSpanElement>(null);
+  // view = world point at the screen centre + zoom multiplier relative to "whole city fits the screen"
+  const view = useRef({ x: 0, z: 0, k: 1 });
+  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {} });
+
+  useEffect(() => {
+    const cv = ref.current!;
+    const ctx = cv.getContext('2d')!;
+    const map = bridge.map!;
+    const R = map.ringIn;
+    let w = 0, h = 0, dpr = 1, raf = 0;
+    const fit = () => Math.min(w, h) / (2 * (R + 70));
+    const K_MIN = 0.75, K_MAX = 18;
+
+    const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth; h = window.innerHeight;
+      cv.width = Math.floor(w * dpr); cv.height = Math.floor(h * dpr);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    // static layers as Path2D (world coordinates)
+    const poly = (path: Path2D, pts: [number, number][]) => {
+      pts.forEach(([x, z], i) => (i ? path.lineTo(x, z) : path.moveTo(x, z)));
+      path.closePath();
+    };
+    const pBlocks = new Path2D(), pParks = new Path2D(), pMed = new Path2D(), pIsl = new Path2D(), pSlip = new Path2D(), pRoad = new Path2D();
+    map.blocks.forEach((b, i) => poly(map.parks[i] ? pParks : pBlocks, b));
+    map.medians.forEach((m) => poly(pMed, m));
+    map.islands.forEach((m) => poly(pIsl, m));
+    map.slips.forEach((sl) => sl.forEach(([x, z], i) => (i ? pSlip.lineTo(x, z) : pSlip.moveTo(x, z))));
+    {
+      const r2 = 38;
+      pRoad.moveTo(-R + r2, -R); pRoad.lineTo(R - r2, -R); pRoad.quadraticCurveTo(R, -R, R, -R + r2);
+      pRoad.lineTo(R, R - r2); pRoad.quadraticCurveTo(R, R, R - r2, R); pRoad.lineTo(-R + r2, R);
+      pRoad.quadraticCurveTo(-R, R, -R, R - r2); pRoad.lineTo(-R, -R + r2); pRoad.quadraticCurveTo(-R, -R, -R + r2, -R);
+      pRoad.closePath();
+    }
+
+    const clampView = () => {
+      const v = view.current, lim = R + 120;
+      v.x = Math.max(-lim, Math.min(lim, v.x));
+      v.z = Math.max(-lim, Math.min(lim, v.z));
+      v.k = Math.max(K_MIN, Math.min(K_MAX, v.k));
+    };
+    const zoomAt = (factor: number, mx: number, my: number) => {
+      const v = view.current, f = fit();
+      const s0 = f * v.k;
+      const wx = v.x + (mx - w / 2) / s0, wz = v.z + (my - h / 2) / s0;
+      v.k = Math.max(K_MIN, Math.min(K_MAX, v.k * factor));
+      const s1 = f * v.k;
+      v.x = wx - (mx - w / 2) / s1; v.z = wz - (my - h / 2) / s1;
+      clampView();
+    };
+    api.current = {
+      zoomBy: (f) => zoomAt(f, w / 2, h / 2),
+      locate: () => { view.current = { x: bridge.player.x, z: bridge.player.z, k: 4 }; clampView(); },
+      overview: () => { view.current = { x: 0, z: 0, k: 1 }; },
+    };
+
+    // --- mouse: drag to pan, wheel to zoom
+    let drag: { id: number; x: number; y: number } | null = null;
+    const down = (e: PointerEvent) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; };
+    const move = (e: PointerEvent) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const s = fit() * view.current.k;
+      view.current.x -= (e.clientX - drag.x) / s;
+      view.current.z -= (e.clientY - drag.y) / s;
+      drag.x = e.clientX; drag.y = e.clientY;
+      clampView();
+    };
+    const up = (e: PointerEvent) => { if (drag && drag.id === e.pointerId) { drag = null; cv.style.cursor = 'grab'; } };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX, e.clientY);
+    };
+    cv.addEventListener('pointerdown', down);
+    cv.addEventListener('pointermove', move);
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', wheel, { passive: false });
+
+    const label = (t: string, x: number, y: number, color: string, size = 11, align: CanvasTextAlign = 'center') => {
+      ctx.font = `700 ${size}px Orbitron, sans-serif`;
+      ctx.textAlign = align; ctx.textBaseline = 'middle';
+      ctx.fillStyle = color;
+      ctx.fillText(t, x, y);
+    };
+
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      const v = view.current, sc = fit() * v.k, px = 1 / sc;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#050914';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.save();
+      ctx.translate(w / 2, h / 2); ctx.scale(sc, sc); ctx.translate(-v.x, -v.z);
+      // road network
+      ctx.fillStyle = '#2a3552'; ctx.fill(pRoad);
+      // avenue centre lines
+      ctx.strokeStyle = 'rgba(250,204,21,.28)'; ctx.lineWidth = Math.max(1, 1.2) * px;
+      ctx.setLineDash([10 * px, 8 * px]);
+      ctx.beginPath();
+      for (let i = 0; i < NODES; i++) {
+        ctx.moveTo(nodeX(i), -R); ctx.lineTo(nodeX(i), R);
+        ctx.moveTo(-R, nodeZ(i)); ctx.lineTo(R, nodeZ(i));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // blocks / parks
+      ctx.fillStyle = '#0d1528'; ctx.fill(pBlocks);
+      ctx.fillStyle = '#14402d'; ctx.fill(pParks);
+      ctx.strokeStyle = 'rgba(80,200,255,.6)'; ctx.lineWidth = 1.6 * px;
+      ctx.stroke(pBlocks); ctx.stroke(pParks);
+      ctx.fillStyle = '#4b5d8f'; ctx.fill(pMed);
+      ctx.fillStyle = '#33406b'; ctx.fill(pIsl);
+      ctx.strokeStyle = 'rgba(80,200,255,.45)'; ctx.lineWidth = 1 * px; ctx.stroke(pIsl);
+      // slip roads
+      ctx.strokeStyle = 'rgba(251,191,36,.9)';
+      ctx.lineWidth = Math.max(2.4 * px, 3.8);
+      ctx.lineCap = 'round';
+      ctx.stroke(pSlip);
+      ctx.restore();
+
+      const toX = (x: number) => w / 2 + (x - v.x) * sc;
+      const toY = (z: number) => h / 2 + (z - v.z) * sc;
+
+      // pinned avenue / street names
+      for (let i = 0; i < NODES; i++) {
+        const sx = toX(nodeX(i)), sy = toY(nodeZ(i));
+        if (sx > 20 && sx < w - 20) {
+          label(`AVE ${AVE_LETTERS[i]}`, sx, 86, 'rgba(165,243,252,.9)');
+          label(`AVE ${AVE_LETTERS[i]}`, sx, h - 86, 'rgba(165,243,252,.5)', 10);
+        }
+        if (sy > 90 && sy < h - 90) {
+          label(`${i + 1}${SUF[i] || 'TH'} ST`, 18, sy, 'rgba(165,243,252,.9)', 11, 'left');
+          label(`${i + 1}${SUF[i] || 'TH'} ST`, w - 18, sy, 'rgba(165,243,252,.5)', 10, 'right');
+        }
+      }
+
+      // traffic
+      for (const c of bridge.cars) {
+        if (!c.alive) continue;
+        const sx = toX(c.x), sy = toY(c.z);
+        if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+        const L = Math.max(c.truck ? 4.6 : 3.4, (c.truck ? 7 : 4.6) * sc), Wd = Math.max(2.4, (c.truck ? 2.6 : 2) * sc);
+        ctx.save();
+        ctx.translate(sx, sy); ctx.rotate(-c.yaw);
+        ctx.fillStyle = c.slipping ? '#fbbf24' : c.truck ? '#e2e8f0' : '#fb7185';
+        ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 6;
+        ctx.fillRect(-Wd / 2, -L / 2, Wd, L);
+        ctx.restore();
+      }
+
+      // player
+      {
+        const p = bridge.player, sx = toX(p.x), sy = toY(p.z);
+        const z = Math.max(9, Math.min(17, 2.6 * sc));
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.strokeStyle = `rgba(34,211,238,${0.55 - pulse * 0.4})`; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, z * (1.4 + pulse * 1.3), 0, Math.PI * 2); ctx.stroke();
+        ctx.rotate(-p.yaw);
+        ctx.fillStyle = '#22d3ee'; ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.moveTo(0, -z); ctx.lineTo(z * 0.7, z * 0.8); ctx.lineTo(0, z * 0.38); ctx.lineTo(-z * 0.7, z * 0.8);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+        label('YOU', sx, sy + z * 1.9 + 8, '#67e8f9', 10);
+      }
+
+      if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(v.k * 100)}%`;
+    };
+    raf = requestAnimationFrame(draw);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+      cv.removeEventListener('pointerdown', down);
+      cv.removeEventListener('pointermove', move);
+      cv.removeEventListener('pointerup', up);
+      cv.removeEventListener('pointercancel', up);
+      cv.removeEventListener('wheel', wheel);
+    };
+  }, []);
+
+  const btn = 'glass px-3 py-1.5 text-xs font-bold text-cyan-200 hover:border-cyan-300/80 hover:text-white transition-colors cursor-pointer';
+  return (
+    <div className="hud fixed inset-0 z-30 select-none text-cyan-50">
+      <canvas ref={ref} className="absolute inset-0 h-full w-full touch-none" style={{ cursor: 'grab' }} />
+      <div className="vignette-map pointer-events-none absolute inset-0" />
+
+      {/* header */}
+      <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
+        <div>
+          <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 7 × 7 AVENUE GRID</div>
+        </div>
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+          <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
+          <span className="glass min-w-[58px] px-3 py-1.5 text-center text-xs font-bold text-white"><span ref={zoomLabel}>100%</span></span>
+          <button className={btn} onClick={() => api.current.zoomBy(1.5)} title="Zoom in">+</button>
+          <button className={btn} onClick={() => api.current.locate()} title="Centre on your car">⌖ FIND ME</button>
+          <button className={btn} onClick={() => api.current.overview()} title="Show the whole city">FULL CITY</button>
+          <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
+        </div>
+      </div>
+
+      {/* footer */}
+      <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex flex-col items-center gap-2 text-[10px] sm:bottom-6 sm:text-[11px]">
+        <div className="glass flex flex-wrap items-center justify-center gap-x-5 gap-y-1 px-4 py-2">
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-cyan-300" />YOU</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-rose-400" />TRAFFIC</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-200" />TRUCK</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-400" />SLIP ROAD</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-700" />PARK</span>
+        </div>
+        <div className="opacity-80">
+          <span className="text-cyan-300">DRAG</span> PAN · <span className="text-cyan-300">SCROLL</span> ZOOM · <Kbd>M</Kbd> / <Kbd>ESC</Kbd> CLOSE · NORTH UP
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const host = useRef<HTMLDivElement>(null);
+
+  const [mapOpen, setMapOpen] = useState(false);
+  const mapOpenRef = useRef(false);
+  const setMap = useCallback((v: boolean) => {
+    mapOpenRef.current = v;
+    bridge.paused = v; // freezes the simulation while the map is up
+    setMapOpen(v);
+  }, []);
+
+  useEffect(() => {
+    const stop = startGame(host.current!);
+    return stop;
+  }, []);
+
+  // M toggles the full-screen map, Esc closes it
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'KeyM') {
+        if (mapOpenRef.current) setMap(false);
+        else if (bridge.playing && bridge.map) setMap(true);
+      } else if (e.code === 'Escape' && mapOpenRef.current) setMap(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      bridge.paused = false;
+    };
+  }, [setMap]);
+
+  return (
+    <>
+      <div ref={host} className="fixed inset-0" />
+      <div id="vignette" />
+      <div id="flash" />
+
+      {/* HUD */}
+      <div id="hud" className="hud fixed inset-0 pointer-events-none select-none text-cyan-50">
+        {/* top-left: title + score */}
+        <div className="absolute top-4 left-4 sm:top-6 sm:left-6">
+          <div className="font-black text-xl sm:text-2xl tracking-widest text-cyan-300">DREAMLIFE</div>
+          <div className="text-[10px] sm:text-xs text-fuchsia-300 opacity-90">EDENFALL METROPOLIS // LEFT-HAND DRIVE // RIGHT-SIDE TRAFFIC</div>
+          <div className="glass mt-3 px-4 py-3 min-w-[190px]">
+            <div className="text-[10px] opacity-70">SCORE</div>
+            <div id="score" className="text-2xl sm:text-3xl font-black text-white">0</div>
+            <div className="flex justify-between gap-6 mt-1 text-[10px] opacity-80">
+              <span>BEST <b id="best" className="text-amber-300">0</b></span>
+              <span>DIST <b id="dist" className="text-cyan-300">0.0</b> KM</span>
+            </div>
+          </div>
+        </div>
+
+        {/* top-right: time + minimap */}
+        <div className="absolute top-4 right-4 sm:top-6 sm:right-6 flex flex-col gap-2 items-end">
+          <div id="timeChip" className="chip glass px-4 py-2 w-[210px]" title="Press T to skip to the next phase">
+            <div className="flex items-center justify-between text-xs">
+              <span className="opacity-70">TIME <Kbd>T</Kbd></span>
+              <span id="timeLabel" className="font-black text-sm">☀ DAY</span>
+            </div>
+            <div
+              className="relative mt-2 h-1.5 rounded-full overflow-hidden"
+              style={{ background: 'linear-gradient(90deg,#38bdf8 0%,#38bdf8 18%,#f97316 40%,#311042 50%,#040814 62%,#040814 86%,#38bdf8 100%)' }}
+            >
+              <div id="timeMark" className="absolute top-[-2px] h-[10px] w-[3px] bg-white rounded shadow-[0_0_8px_#fff]" style={{ left: '0%' }} />
+            </div>
+          </div>
+          {/* minimap / radar */}
+          <div className="mt-1 flex flex-col items-center">
+            <div
+              className="minimap-wrap pointer-events-auto cursor-pointer"
+              title="Open the full-screen map (M)"
+              onClick={() => { if (bridge.playing && bridge.map) setMap(true); }}
+            >
+              <canvas id="minimap" style={{ width: 184, height: 184 }} />
+              <div className="minimap-ring" />
+            </div>
+            <div id="locLabel" className="mt-1 text-[10px] tracking-widest text-cyan-200/90">—</div>
+            <div className="text-[9px] text-cyan-300/80">CLICK OR <Kbd>M</Kbd> FOR MAP</div>
+            <div className="text-[9px] opacity-60 flex gap-3 mt-0.5">
+              <span><i className="inline-block w-2 h-2 rounded-sm bg-rose-400 mr-1" />TRAFFIC</span>
+              <span><i className="inline-block w-2 h-2 rounded-sm bg-amber-400 mr-1" />SLIP</span>
+            </div>
+          </div>
+        </div>
+
+        {/* toast */}
+        <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
+
+        {/* combo */}
+        <div className="absolute top-[22%] left-1/2 -translate-x-1/2 text-center">
+          <div className="text-[10px] opacity-70">NEAR-MISS COMBO</div>
+          <div id="combo" className="text-4xl sm:text-5xl font-black text-fuchsia-400" style={{ textShadow: '0 0 18px rgba(255,43,214,.7)' }}>x0</div>
+          <div className="mt-1 h-1 w-40 mx-auto bg-slate-700/50 rounded overflow-hidden">
+            <div id="comboBar" className="h-full bg-fuchsia-400" style={{ width: '0%' }} />
+          </div>
+          <div id="popups" className="relative h-0" />
+        </div>
+
+        {/* bottom-left gauge */}
+        <div className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 glass px-5 py-3 flex items-end gap-5">
+          <div className="text-center"><div className="text-[10px] opacity-70">GEAR</div><div id="gear" className="text-3xl font-black text-amber-300">N</div></div>
+          <div className="text-center"><div id="speed" className="text-5xl sm:text-6xl font-black text-white leading-none">0</div><div className="text-[10px] opacity-70">KM/H</div></div>
+          <div className="text-center"><div className="text-[10px] opacity-70">CAM</div><div id="camMode" className="text-sm font-bold text-cyan-300">CHASE</div></div>
+        </div>
+
+        {/* bottom-right controls */}
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] sm:text-[11px] opacity-80 text-center leading-5 hidden lg:block">
+          W/↑ THROTTLE &nbsp; S/↓ BRAKE · REVERSE<br />
+          A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
+          C CAMERA &nbsp; <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; V RESET TO LANE<br />
+          <span className="text-cyan-300">T TIME OF DAY</span>
+        </div>
+      </div>
+
+      {mapOpen && <MapOverlay onClose={() => setMap(false)} />}
+
+      {/* start overlay */}
+      <div id="start" className="hud">
+        <div className="text-fuchsia-300 text-xs sm:text-sm mb-3">EDENFALL METROPOLIS // DRY ASPHALT CRUISE</div>
+        <div className="title">DREAMLIFE</div>
+        <div className="mt-4 text-xs sm:text-sm text-cyan-200">OPEN-WORLD SKYSCRAPER CITY · KEEP RIGHT · TAKE THE SLIP ROADS</div>
+        <div id="startPrompt" className="mt-10 text-lg sm:text-xl font-black text-amber-300">GENERATING CITY…</div>
+        <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
+          WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
+          C camera · M map · N mute · V reset to lane · T time of day<br />
+          Engine audio is synthesized live — turn your sound on.
+        </div>
+      </div>
+    </>
+  );
+}

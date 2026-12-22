@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+html, body, #root { margin: 0; height: 100%; background: #040814; overflow: hidden; color: #e6f1ff; }
+
+.hud { font-family: 'Orbitron', 'Segoe UI', ui-sans-serif, system-ui, sans-serif; letter-spacing: .08em; text-shadow: 0 0 10px rgba(34,211,238,.45); }
+.glass { background: linear-gradient(180deg, rgba(8,14,32,.62), rgba(8,14,32,.38)); border: 1px solid rgba(120,190,255,.22); backdrop-filter: blur(6px); border-radius: 10px; }
+#vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,12,.55) 100%); }
+#flash { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(255,40,90,0), rgba(255,40,90,.55)); opacity: 0; transition: opacity .5s; }
+#start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: radial-gradient(ellipse at center, rgba(4,8,20,.35), rgba(4,8,20,.82)); z-index: 20; cursor: pointer; transition: opacity .6s; }
+.title { font-weight: 900; font-size: clamp(44px, 9vw, 110px); line-height: 1; background: linear-gradient(90deg, #22d3ee, #ff2bd6 60%, #fbbf24); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 18px rgba(255,43,214,.45)); }
+.blink { animation: blink 1.2s infinite steps(2, jump-none); }
+@keyframes blink { 50% { opacity: .25; } }
+.pop { position: absolute; left: 50%; top: 0; transform: translateX(-50%); white-space: nowrap; font-weight: 900; animation: pop 1.3s ease-out forwards; }
+@keyframes pop {
+  0% { opacity: 0; transform: translate(-50%, 14px) scale(.8); }
+  15% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+  100% { opacity: 0; transform: translate(-50%, -50px) scale(1); }
+}
+.chip { pointer-events: auto; cursor: pointer; user-select: none; transition: transform .15s, border-color .3s; }
+.chip:hover { transform: translateY(-1px); border-color: rgba(34,211,238,.7); }
+#toast { transition: opacity .4s, transform .4s; }
+
+/* translucent circular radar */
+.minimap-wrap { position: relative; width: 184px; height: 184px; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle, rgba(8,16,36,.55), rgba(8,14,32,.4)); backdrop-filter: blur(4px);
+  box-shadow: 0 0 22px rgba(34,211,238,.25), inset 0 0 18px rgba(34,211,238,.18); opacity: .94; }
+.minimap-wrap canvas { display: block; border-radius: 50%; }
+.minimap-ring { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; border: 2px solid rgba(120,200,255,.5);
+  background:
+    radial-gradient(circle, transparent 0 32%, rgba(120,200,255,.14) 32.4%, transparent 33%),
+    radial-gradient(circle, transparent 0 65%, rgba(120,200,255,.14) 65.4%, transparent 66%); }
+
+.vignette-map { background: radial-gradient(ellipse at center, transparent 60%, rgba(0,0,12,.55) 100%); }
