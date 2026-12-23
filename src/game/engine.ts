@@ -11,6 +11,9 @@ import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from
 import { Traffic, type AICar } from './traffic';
 import { initAudio, sfx, updateAudio, type AudioRig } from './audio';
 import { bridge } from './shared';
+import { buildCockpit, COCKPIT_EYE } from './cockpit';
+import { Walker } from './onfoot';
+import { Pedestrians } from './pedestrians';
 
 const MAX_SPEED = 78;
 const REV_MAX = 14;
@@ -139,6 +142,11 @@ function boot(host: HTMLElement): () => void {
   scene.add(player);
   const traffic = new Traffic(scene, 40);
   player.rotation.order = 'YXZ'; // yaw first, then pitch (kerb ramps), then roll
+  // left-hand-drive cockpit (shown only with the cockpit camera) + the controllable character
+  const cockpit = buildCockpit();
+  player.add(cockpit.group);
+  const roofMesh = player.getObjectByName('roof');
+  const walker = new Walker(scene);
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES };
   bridge.cars = traffic.cars;
   bridge.playing = false;
@@ -218,13 +226,20 @@ function boot(host: HTMLElement): () => void {
     x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -26, speed: 26, vf: 26, vl: 0, steer: 0, grip: 8,
     score: 0, dist: 0, combo: 0, comboT: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
     muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0,
+    onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
   };
+  // NPC pedestrians: 48 of them walk the sidewalks / zebra crossings around whoever you are controlling
+  const peds = new Pedestrians(scene, city, 48, { x: START_X, z: START_Z });
+  bridge.peds = peds.list;
+  // active entity (car while driving, character on foot): what the camera, minimaps, sun and traffic follow
+  const act = { x: START_X, z: START_Z, yaw: 0 };
   const keys: Record<string, boolean> = {};
   let audio: AudioRig | null = null;
 
   function resetRun() {
     Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, combo: 0, comboT: 0, invuln: 0, driftPts: 0 });
     S.camYaw = 0;
+    S.onFoot = false; S.parking = false; walker.despawn();
     traffic.reset(S);
   }
   /* V: put the car back on the nearest right-hand lane, pointing along the avenue */
@@ -245,7 +260,40 @@ function boot(host: HTMLElement): () => void {
   }
 
   /* ------------------------------------------------------------------ audio / input */
-  const CAM_NAMES = ['CHASE', 'HOOD', 'FAR'];
+  const CAM_NAMES = ['CHASE', 'HOOD', 'COCKPIT', 'FAR']; // C: chase -> hood -> LHD cockpit -> far (cars only)
+  /* ---- exit / enter car (F) */
+  const doorWorld = () => {
+    const sn = Math.sin(S.yaw), cs = Math.cos(S.yaw), lx = -1.35, lz = 0.05; // left driver's door, car-local x = -1.35
+    return { x: S.x + lx * cs + lz * sn, z: S.z - lx * sn + lz * cs };
+  };
+  const doorDist = () => { const d = doorWorld(); return Math.hypot(walker.x - d.x, walker.z - d.z); };
+  function exitCar() {
+    const d = doorWorld();
+    S.parking = false;
+    S.onFoot = true;
+    walker.spawn(d.x, d.z, S.yaw, city.groundH(d.x, d.z));
+    toast('ON FOOT · WASD WALK · SHIFT SPRINT · SPACE JUMP · F ENTER CAR');
+  }
+  function enterCar() {
+    walker.despawn();
+    S.onFoot = false;
+    S.camYaw = S.yaw;
+    toast('BACK BEHIND THE WHEEL');
+  }
+  function pressF() {
+    if (S.mode !== 'play') return;
+    if (S.onFoot) {
+      if (doorDist() < 3.0) enterCar();
+      else toast('GET WITHIN 3 M OF THE DRIVER DOOR');
+    } else if (S.parking) {
+      S.parking = false;
+      toast('PARKING CANCELLED');
+    } else if (S.speed < 0.8) exitCar();
+    else {
+      S.parking = true; S.parkT = 0;
+      toast('PARKING…');
+    }
+  }
   const startEl = $('start');
   $('startPrompt').textContent = 'PRESS ANY KEY TO START';
   $('startPrompt').classList.add('blink');
@@ -272,14 +320,36 @@ function boot(host: HTMLElement): () => void {
     if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
     switch (e.code) {
       case 'KeyT': cycleTimeOfDay(); break;
-      case 'KeyC': S.camMode = (S.camMode + 1) % 3; break;
+      case 'KeyC':
+        if (S.mode === 'play' && S.onFoot) { walker.toggleView(); toast(walker.fpv ? 'FIRST PERSON' : 'THIRD PERSON'); }
+        else S.camMode = (S.camMode + 1) % 4;
+        break;
+      case 'KeyF': pressF(); break;
       case 'KeyN': setMuted(!S.muted); break;
-      case 'KeyV': if (S.mode === 'play') snapToRoad(); break;
+      case 'KeyV': if (S.mode === 'play' && !S.onFoot) snapToRoad(); break;
     }
     startGameMode();
   });
   on('keyup', (e) => { keys[e.code] = false; });
   on('blur', () => { for (const k in keys) keys[k] = false; });
+  // mouse drag orbits the over-the-shoulder camera / looks around in first person
+  let dragId = -1, dragX = 0, dragY = 0;
+  const cvs = renderer.domElement;
+  const onDown = (e: PointerEvent) => { if (S.mode !== 'play' || !S.onFoot || bridge.paused) return; dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY; cvs.setPointerCapture(e.pointerId); cvs.style.cursor = 'grabbing'; };
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerId !== dragId || !S.onFoot) return;
+    walker.look(-(e.clientX - dragX) * 0.0052, (e.clientY - dragY) * 0.0042);
+    dragX = e.clientX; dragY = e.clientY;
+  };
+  const onUp = (e: PointerEvent) => { if (e.pointerId === dragId) { dragId = -1; cvs.style.cursor = S.onFoot ? 'grab' : 'default'; } };
+  cvs.addEventListener('pointerdown', onDown);
+  cvs.addEventListener('pointermove', onMove);
+  cvs.addEventListener('pointerup', onUp);
+  cvs.addEventListener('pointercancel', onUp);
+  cleanups.push(() => {
+    cvs.removeEventListener('pointerdown', onDown); cvs.removeEventListener('pointermove', onMove);
+    cvs.removeEventListener('pointerup', onUp); cvs.removeEventListener('pointercancel', onUp);
+  });
   const onStartPointer = () => startGameMode();
   startEl.addEventListener('pointerdown', onStartPointer);
   const timeChip = $('timeChip');
@@ -345,8 +415,8 @@ function boot(host: HTMLElement): () => void {
     city.padMat.emissiveIntensity = 0.12 + ENV.win * 0.18;
     headMat.emissiveIntensity = ENV.head;
     tailMat.emissiveIntensity = ENV.tail;
-    const braking = (keys.KeyS || keys.ArrowDown) && S.vf > 0.8;
-    playerTailMat.emissiveIntensity = ENV.tail + ((braking || keys.Space) && S.mode === 'play' ? 2.5 : 0);
+    const braking = ((keys.KeyS || keys.ArrowDown) && !S.onFoot && S.vf > 0.8) || (S.parking && S.vf > 0.3);
+    playerTailMat.emissiveIntensity = ENV.tail + ((braking || (keys.Space && !S.onFoot)) && S.mode === 'play' ? 2.5 : 0);
     underMats.forEach((m) => (m.opacity = 0.06 + ENV.glow * 0.85));
     beamMat.opacity = clamp(ENV.head / 3.5, 0, 1) * 0.75;
     const laneF = ENV.lane;
@@ -390,9 +460,10 @@ function boot(host: HTMLElement): () => void {
   }
 
   function physicsStep(dt: number, play: boolean) {
-    const up = keys.KeyW || keys.ArrowUp, down = keys.KeyS || keys.ArrowDown;
-    const left = keys.KeyA || keys.ArrowLeft, right = keys.KeyD || keys.ArrowRight;
-    const hb = !!keys.Space && play;
+    const ctl = !S.onFoot && !S.parking; // while parking / parked the driver's inputs are ignored
+    const up = ctl && (keys.KeyW || keys.ArrowUp), down = ctl && (keys.KeyS || keys.ArrowDown);
+    const left = ctl && (keys.KeyA || keys.ArrowLeft), right = ctl && (keys.KeyD || keys.ArrowRight);
+    const hb = ctl && !!keys.Space && play;
     let sy = Math.sin(S.yaw), cy = Math.cos(S.yaw);
     let fx = -sy, fz = -cy, rx2 = cy, rz2 = -sy;
     let vf = S.vx * fx + S.vz * fz, vl = S.vx * rx2 + S.vz * rz2;
@@ -409,6 +480,10 @@ function boot(host: HTMLElement): () => void {
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), drag);
       }
       if (hb) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 7 * dt);
+      if (!ctl) { // smooth auto-park: gentle at first, firmer the faster we go; once out of the car it stays put
+        const dec = S.onFoot ? 40 : clamp(7 + Math.abs(vf) * 0.4, 7, 26);
+        vf -= Math.sign(vf) * Math.min(Math.abs(vf), dec * dt);
+      }
       vf = clamp(vf, -REV_MAX, MAX_SPEED);
     }
     S.throttle = throttle;
@@ -421,6 +496,7 @@ function boot(host: HTMLElement): () => void {
     const sf = clamp(Math.abs(vf) / MAX_SPEED, 0, 1);
     const dmax = lerp(0.55, 0.06, Math.pow(sf, 0.45));
     S.steer += (steerIn * dmax - S.steer) * (1 - Math.exp(-dt * (steerIn ? 8 : 12)));
+    S.steerN = dmax > 1e-4 ? S.steer / dmax : 0; // -1..1: how far the wheel is turned (drives the cockpit steering wheel)
     let omega = (vf * Math.tan(S.steer)) / WHEEL_BASE;
     const wMax = Math.min(2.4, (hb ? 34 : 21) / Math.max(Math.abs(vf), 1));
     omega = clamp(omega, -wMax, wMax);
@@ -464,6 +540,10 @@ function boot(host: HTMLElement): () => void {
         impact = Math.max(impact, collideWorld());
       }
       S.speed = Math.hypot(S.vx, S.vz);
+      if (S.parking) { // auto-park finished (or took too long): step out of the driver's door
+        S.parkT += dt;
+        if (S.speed < 0.7 || S.parkT > 7) exitCar();
+      }
       if (impact > 3) {
         S.shake = Math.max(S.shake, Math.min(0.9, impact / 18));
         if (S.bumpCd <= 0 && impact > 4.5) { sfx(audio, 'bump'); S.bumpCd = 0.25; }
@@ -494,7 +574,7 @@ function boot(host: HTMLElement): () => void {
     player.position.set(S.x, S.gy, S.z);
     const roll = clamp(-S.vl * 0.012, -0.09, 0.09);
     player.rotation.set(S.pitch, S.yaw, roll);
-    player.visible = !(S.invuln > 0 && Math.floor(performance.now() / 70) % 2 === 0 && S.camMode !== 1);
+    player.visible = !(S.invuln > 0 && Math.floor(performance.now() / 70) % 2 === 0 && S.camMode !== 1 && S.camMode !== 2);
   }
 
   function saveBest() {
@@ -523,6 +603,7 @@ function boot(host: HTMLElement): () => void {
     const st = signalState(S.sigT);
     traffic.update(dt, {
       player: S,
+      focus: act,
       collide: play,
       light: (dir) => (dir % 2 === 0 ? st.ns : st.ew),
       view: viewVec,
@@ -533,7 +614,7 @@ function boot(host: HTMLElement): () => void {
         if (vn < 0) {
           S.vx -= 1.15 * vn * nx; S.vz -= 1.15 * vn * nz;
           car.speed *= 0.6;
-          if (S.invuln === 0 && -vn > 2.5) {
+          if (S.invuln === 0 && -vn > 2.5 && !S.onFoot) {
             S.vx *= 0.65; S.vz *= 0.65;
             crash();
           }
@@ -552,12 +633,12 @@ function boot(host: HTMLElement): () => void {
 
   /* ------------------------------------------------------------------ world / camera */
   function updateWorld() {
-    sun.target.position.set(S.x, 0, S.z);
+    sun.target.position.set(act.x, 0, act.z);
     sun.position.copy(sun.target.position).addScaledVector(lightDir, 520);
   }
 
-  const camOff = [new THREE.Vector3(0, 3.4, 8.5), new THREE.Vector3(0, 1.32, -0.9), new THREE.Vector3(0, 7, 16)];
-  const lookOff = [new THREE.Vector3(0, 1.2, -14), new THREE.Vector3(0, 1.0, -40), new THREE.Vector3(0, 0.5, -22)];
+  const camOff = [new THREE.Vector3(0, 3.4, 8.5), new THREE.Vector3(0, 1.32, -0.9), new THREE.Vector3(0, 1.32, -0.9), new THREE.Vector3(0, 7, 16)];
+  const lookOff = [new THREE.Vector3(0, 1.2, -14), new THREE.Vector3(0, 1.0, -40), new THREE.Vector3(0, 1.0, -40), new THREE.Vector3(0, 0.5, -22)];
   const camBlocked = (x: number, z: number) => {
     for (const ob of obstacles) {
       if (x < ob.minx - 6 || x > ob.maxx + 6 || z < ob.minz - 6 || z > ob.maxz + 6) continue;
@@ -565,29 +646,71 @@ function boot(host: HTMLElement): () => void {
     }
     return false;
   };
+  const walkEnv = { groundH: city.groundH, obstacles, car: S, cars: traffic.cars };
+  // smooth hand-over between camera rigs (chase <-> hood <-> cockpit <-> on foot)
+  const camPrev = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), key: '' };
+  const trans = { t: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+  const eyeW = new THREE.Vector3(), qLook = new THREE.Quaternion(), eLook = new THREE.Euler(), qTmp = new THREE.Quaternion(), pTmp = new THREE.Vector3();
   function updateCamera(dt: number) {
-    const hood = S.camMode === 1;
-    S.camYaw += wrapAngle(S.yaw - S.camYaw) * (1 - Math.exp(-dt * (hood ? 30 : 3.6)));
-    const yawC = hood ? S.yaw : S.camYaw;
-    const sn = Math.sin(yawC), cs = Math.cos(yawC);
-    const o = camOff[S.camMode], l = lookOff[S.camMode];
-    const sh = S.shake * 0.35 + (S.speed / MAX_SPEED) * 0.025;
-    // local (ox, oz) -> world: right = (cs, -sn), backward = (sn, cs)
-    let px = S.x + cs * o.x + sn * o.z, pz = S.z - sn * o.x + cs * o.z;
-    if (!hood) {
-      for (let k = 1; k <= 8 && camBlocked(px, pz); k++) {
-        const t = 1 - k / 8;
-        px = S.x + (cs * o.x + sn * o.z) * t;
-        pz = S.z + (-sn * o.x + cs * o.z) * t;
-      }
+    const cockpitOn = !S.onFoot && S.camMode === 2;
+    cockpit.group.visible = cockpitOn;
+    if (roofMesh) roofMesh.visible = !cockpitOn; // the cabin roof would sit right in front of the windshield header
+    const key = S.onFoot ? (walker.fpv ? 'f1' : 'f3') : 'c' + S.camMode;
+    if (key !== camPrev.key) {
+      if (camPrev.key) { trans.t = 0; trans.pos.copy(camPrev.pos); trans.quat.copy(camPrev.quat); }
+      camPrev.key = key;
     }
-    camera.position.set(px + rand(-sh, sh), o.y + S.gy + rand(-sh, sh) * 0.6, pz + rand(-sh, sh));
-    const dist = -l.z;
-    camera.lookAt(S.x - sn * dist, l.y + S.gy, S.z - cs * dist);
-    const targetFov = (hood ? 72 : 60) + (S.speed / MAX_SPEED) * 16;
-    S.fov += (targetFov - S.fov) * (1 - Math.exp(-dt * 4));
-    if (Math.abs(camera.fov - S.fov) > 0.01) { camera.fov = S.fov; camera.updateProjectionMatrix(); }
+    let targetFov = 62, near = 0.4;
+    if (S.onFoot) {
+      targetFov = walker.placeCamera(camera, dt, walkEnv);
+      S.camYaw = walker.camYaw;
+    } else if (cockpitOn) {
+      // driver's eyes: front-left seat, looking straight down the bonnet through the raked windshield
+      S.camYaw += wrapAngle(S.yaw - S.camYaw) * (1 - Math.exp(-dt * 30));
+      player.updateMatrixWorld(true);
+      const sh = S.shake * 0.012 + (S.speed / MAX_SPEED) * 0.002;
+      eyeW.copy(COCKPIT_EYE);
+      eyeW.x += clamp(-S.vl * 0.004, -0.05, 0.05) + rand(-sh, sh); // head sways against cornering
+      eyeW.y += rand(-sh, sh);
+      player.localToWorld(eyeW);
+      camera.position.copy(eyeW);
+      eLook.set(-0.015 + rand(-sh, sh), -S.steerN * 0.05 * clamp(S.speed / 18, 0, 1), 0, 'YXZ'); // glance into the turn
+      qLook.setFromEuler(eLook);
+      camera.quaternion.copy(player.quaternion).multiply(qLook);
+      targetFov = 76 + (S.speed / MAX_SPEED) * 10;
+      near = 0.12;
+    } else {
+      const hood = S.camMode === 1;
+      S.camYaw += wrapAngle(S.yaw - S.camYaw) * (1 - Math.exp(-dt * (hood ? 30 : 3.6)));
+      const yawC = hood ? S.yaw : S.camYaw;
+      const sn = Math.sin(yawC), cs = Math.cos(yawC);
+      const o = camOff[S.camMode], l = lookOff[S.camMode];
+      const sh = S.shake * 0.35 + (S.speed / MAX_SPEED) * 0.025;
+      // local (ox, oz) -> world: right = (cs, -sn), backward = (sn, cs)
+      let px = S.x + cs * o.x + sn * o.z, pz = S.z - sn * o.x + cs * o.z;
+      if (!hood) {
+        for (let k = 1; k <= 8 && camBlocked(px, pz); k++) {
+          const t = 1 - k / 8;
+          px = S.x + (cs * o.x + sn * o.z) * t;
+          pz = S.z + (-sn * o.x + cs * o.z) * t;
+        }
+      }
+      camera.position.set(px + rand(-sh, sh), o.y + S.gy + rand(-sh, sh) * 0.6, pz + rand(-sh, sh));
+      const dist = -l.z;
+      camera.lookAt(S.x - sn * dist, l.y + S.gy, S.z - cs * dist);
+      targetFov = (hood ? 72 : 60) + (S.speed / MAX_SPEED) * 16;
+    }
+    S.fov += (targetFov - S.fov) * (1 - Math.exp(-dt * (S.onFoot ? 9 : 4)));
+    if (Math.abs(camera.fov - S.fov) > 0.01 || camera.near !== near) { camera.fov = S.fov; camera.near = near; camera.updateProjectionMatrix(); }
+    if (trans.t < 1) {
+      trans.t = Math.min(1, trans.t + dt / 0.55);
+      const e = trans.t * trans.t * (3 - 2 * trans.t);
+      pTmp.copy(camera.position); qTmp.copy(camera.quaternion);
+      camera.position.lerpVectors(trans.pos, pTmp, e);
+      camera.quaternion.slerpQuaternions(trans.quat, qTmp, e);
+    }
     camera.updateMatrixWorld();
+    camPrev.pos.copy(camera.position); camPrev.quat.copy(camera.quaternion);
     sky.position.copy(camera.position);
     stars.position.copy(camera.position);
     sunSprite.position.copy(camera.position).addScaledVector(sunDir, 1000);
@@ -662,9 +785,9 @@ function boot(host: HTMLElement): () => void {
     mm.beginPath(); mm.arc(Rpx, Rpx, Rpx - 1, 0, Math.PI * 2); mm.clip();
     mm.fillStyle = '#050914'; mm.fillRect(0, 0, MM * DPR, MM * DPR);
     mm.translate(Rpx, Rpx);
-    mm.rotate(S.yaw);
+    mm.rotate(act.yaw);
     mm.scale(s, s);
-    mm.translate(-S.x, -S.z);
+    mm.translate(-act.x, -act.z);
     const half = mmSize / (2 * MM_SC);
     mm.imageSmoothingQuality = 'high';
     mm.drawImage(mmBase, -half, -half, half * 2, half * 2);
@@ -673,33 +796,65 @@ function boot(host: HTMLElement): () => void {
     // traffic dots (screen-space)
     mm.save();
     mm.beginPath(); mm.arc(Rpx, Rpx, Rpx - 1, 0, Math.PI * 2); mm.clip();
-    const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw);
+    const cy = Math.cos(act.yaw), sy = Math.sin(act.yaw);
     for (const c of traffic.cars) {
       if (!c.alive) continue;
-      const dx = c.x - S.x, dz = c.z - S.z;
+      const dx = c.x - act.x, dz = c.z - act.z;
       const sx = Rpx + s * (dx * cy - dz * sy), sy2 = Rpx + s * (dx * sy + dz * cy);
       if (Math.hypot(sx - Rpx, sy2 - Rpx) > Rpx) continue;
       mm.save();
       mm.translate(sx, sy2);
-      mm.rotate(S.yaw - c.yaw);
+      mm.rotate(act.yaw - c.yaw);
       const L = (c.truck ? 3.4 : 2.4) * DPR * 1.5, Wd = (c.truck ? 1.5 : 1.1) * DPR * 1.5;
       mm.fillStyle = c.slipping ? '#fbbf24' : c.truck ? '#e2e8f0' : '#fb7185';
       mm.shadowColor = mm.fillStyle; mm.shadowBlur = 5 * DPR;
       mm.fillRect(-Wd, -L, Wd * 2, L * 2);
       mm.restore();
     }
-    // player arrow (always pointing up = heading)
-    mm.translate(Rpx, Rpx);
-    mm.fillStyle = '#22d3ee';
-    mm.shadowColor = '#22d3ee'; mm.shadowBlur = 10 * DPR;
-    mm.beginPath();
-    mm.moveTo(0, -9 * DPR); mm.lineTo(6 * DPR, 7 * DPR); mm.lineTo(0, 3.5 * DPR); mm.lineTo(-6 * DPR, 7 * DPR);
-    mm.closePath(); mm.fill();
-    mm.restore();
+    if (S.onFoot) {
+      // pedestrians (tiny dots) + where the car is parked
+      mm.shadowBlur = 0;
+      for (const q of peds.list) {
+        const dx = q.x - act.x, dz = q.z - act.z;
+        const sx = Rpx + s * (dx * cy - dz * sy), sy2 = Rpx + s * (dx * sy + dz * cy);
+        if (Math.hypot(sx - Rpx, sy2 - Rpx) > Rpx - 3) continue;
+        mm.fillStyle = 'rgba(190,255,170,.85)';
+        mm.fillRect(sx - 1.2 * DPR, sy2 - 1.2 * DPR, 2.4 * DPR, 2.4 * DPR);
+      }
+      const cdx = S.x - act.x, cdz = S.z - act.z;
+      let csx = s * (cdx * cy - cdz * sy), csy = s * (cdx * sy + cdz * cy);
+      const cl = Math.hypot(csx, csy), lim = Rpx - 12 * DPR;
+      if (cl > lim) { csx *= lim / cl; csy *= lim / cl; }
+      mm.save();
+      mm.translate(Rpx + csx, Rpx + csy);
+      mm.rotate(act.yaw - S.yaw);
+      mm.fillStyle = '#ff2bd6'; mm.shadowColor = '#ff2bd6'; mm.shadowBlur = 8 * DPR;
+      mm.fillRect(-4.2 * DPR, -7.5 * DPR, 8.4 * DPR, 15 * DPR);
+      mm.restore();
+      // you: dot + view cone
+      mm.translate(Rpx, Rpx);
+      const cone = mm.createRadialGradient(0, 0, 0, 0, 0, 34 * DPR);
+      cone.addColorStop(0, 'rgba(34,211,238,.55)'); cone.addColorStop(1, 'rgba(34,211,238,0)');
+      mm.fillStyle = cone;
+      mm.beginPath(); mm.moveTo(0, 0); mm.arc(0, 0, 34 * DPR, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62); mm.closePath(); mm.fill();
+      mm.fillStyle = '#22d3ee'; mm.shadowColor = '#22d3ee'; mm.shadowBlur = 10 * DPR;
+      mm.beginPath(); mm.arc(0, 0, 5.2 * DPR, 0, Math.PI * 2); mm.fill();
+      mm.strokeStyle = '#ffffff'; mm.lineWidth = 1.6 * DPR; mm.stroke();
+      mm.restore();
+    } else {
+      // player arrow (always pointing up = heading)
+      mm.translate(Rpx, Rpx);
+      mm.fillStyle = '#22d3ee';
+      mm.shadowColor = '#22d3ee'; mm.shadowBlur = 10 * DPR;
+      mm.beginPath();
+      mm.moveTo(0, -9 * DPR); mm.lineTo(6 * DPR, 7 * DPR); mm.lineTo(0, 3.5 * DPR); mm.lineTo(-6 * DPR, 7 * DPR);
+      mm.closePath(); mm.fill();
+      mm.restore();
+    }
 
     // north marker on the rim
     mm.save();
-    mm.translate(Rpx + (Rpx - 11 * DPR) * Math.sin(S.yaw), Rpx - (Rpx - 11 * DPR) * Math.cos(S.yaw));
+    mm.translate(Rpx + (Rpx - 11 * DPR) * Math.sin(act.yaw), Rpx - (Rpx - 11 * DPR) * Math.cos(act.yaw));
     mm.fillStyle = '#fb7185';
     mm.font = `bold ${11 * DPR}px Orbitron, sans-serif`;
     mm.textAlign = 'center'; mm.textBaseline = 'middle';
@@ -708,33 +863,83 @@ function boot(host: HTMLElement): () => void {
   }
 
   let hudT = 0;
+  let helpFootOn = false, locText = '—', promptOn = false;
+  const promptEl = $('enterPrompt');
   const COLS = 'ABCDEFG';
   function updateHUD(dt: number) {
     drawMinimap(dt);
     hudT += dt;
     if (hudT < 0.05) return null;
     hudT = 0;
-    const kmh = Math.round(Math.abs(S.vf) * 3.6);
-    const reversing = S.vf < -0.8;
-    const gear = reversing ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
+    const kmh = S.onFoot ? Math.round(walker.speed * 3.6) : Math.round(Math.abs(S.vf) * 3.6);
+    const reversing = !S.onFoot && S.vf < -0.8;
+    const gear = S.onFoot ? 0 : reversing ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
     H.score.textContent = Math.floor(S.score).toLocaleString();
     H.best.textContent = Math.max(S.best, Math.floor(S.score)).toLocaleString();
     H.dist.textContent = (S.dist / 1000).toFixed(1);
-    H.gear.textContent = gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear);
+    H.gear.textContent = S.onFoot ? 'P' : gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear);
     H.speed.textContent = String(kmh);
-    H.cam.textContent = CAM_NAMES[S.camMode];
+    H.cam.textContent = S.onFoot ? (walker.fpv ? 'FOOT 1ST' : 'FOOT 3RD') : CAM_NAMES[S.camMode];
+    if (helpFootOn !== S.onFoot) { // swap the control hints
+      helpFootOn = S.onFoot;
+      $('helpDrive').style.display = S.onFoot ? 'none' : '';
+      $('helpFoot').style.display = S.onFoot ? '' : 'none';
+    }
     H.combo.textContent = 'x' + S.combo;
     H.comboBar.style.width = (S.comboT / 3.5) * 100 + '%';
     const [lab, col] = PHASE_UI[ENV.phase] || PHASE_UI.day;
     H.timeLabel.textContent = lab;
     H.timeLabel.style.color = col;
     H.timeMark.style.left = mod(time.t, 1) * 100 + '%';
-    const ci = clamp(Math.round(S.x / P) + 3, 0, 6), rj = clamp(Math.round(S.z / P) + 3, 0, 6);
-    const dx = Math.abs(S.x - nodeX(ci)), dz = Math.abs(S.z - nodeZ(rj));
-    const compass = ['N', 'W', 'S', 'E'][Math.round(mod(S.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
+    const ci = clamp(Math.round(act.x / P) + 3, 0, 6), rj = clamp(Math.round(act.z / P) + 3, 0, 6);
+    const dx = Math.abs(act.x - nodeX(ci)), dz = Math.abs(act.z - nodeZ(rj));
+    const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const where = dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
-    H.loc.textContent = `${where} · ${compass}`;
+    locText = `${where} · ${compass}`;
+    H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
+  }
+
+  /* ------------------------------------------------------------------ on foot / pedestrians / cockpit / prompt */
+  function updateWalker(dt: number) {
+    if (S.onFoot) {
+      if (keys.KeyQ) walker.look(2.0 * dt, 0);
+      if (keys.KeyE) walker.look(-2.0 * dt, 0);
+      walker.update(dt, {
+        f: !!(keys.KeyW || keys.ArrowUp), b: !!(keys.KeyS || keys.ArrowDown), l: !!(keys.KeyA || keys.ArrowLeft), r: !!(keys.KeyD || keys.ArrowRight),
+        sprint: !!(keys.ShiftLeft || keys.ShiftRight), jump: !!keys.Space,
+      }, walkEnv);
+      act.x = walker.x; act.z = walker.z; act.yaw = walker.camYaw;
+    } else {
+      act.x = S.x; act.z = S.z; act.yaw = S.yaw;
+    }
+  }
+  const pedCar = { x: 0, z: 0, yaw: 0, speed: 0, vx: 0, vz: 0 };
+  function updatePeds(dt: number) {
+    pedCar.x = S.x; pedCar.z = S.z; pedCar.yaw = S.yaw; pedCar.speed = S.speed; pedCar.vx = S.vx; pedCar.vz = S.vz;
+    peds.update(dt, { focus: act, view: viewVec, sigT: S.sigT, playerCar: pedCar, cars: traffic.cars, walker: S.onFoot ? walker : null });
+  }
+  function gearOf(kmh: number) {
+    return S.vf < -0.8 ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
+  }
+  function updateCockpit(dt: number) {
+    if (!cockpit.group.visible) return;
+    const kmh = Math.round(Math.abs(S.vf) * 3.6), g = gearOf(kmh);
+    const tgt = g > 0 ? 0.26 + 0.62 * clamp((kmh - (g - 1) * 50) / 50, 0, 1) + S.throttle * 0.07 : 0.14 + S.throttle * (g === 0 ? 0.4 : 0.25);
+    S.rpm += (clamp(tgt, 0.12, 1) - S.rpm) * (1 - Math.exp(-dt * 9));
+    cockpit.update(dt, {
+      kmh, rpm: S.rpm, gear: g === -1 ? 'R' : g === 0 ? 'N' : String(g), steerN: S.steerN, glow: ENV.glow,
+      phase: ENV.phase.toUpperCase(), loc: locText.split(' · ')[0], heading: act.yaw,
+    });
+  }
+  function updatePrompt() {
+    const on = S.mode === 'play' && S.onFoot && doorDist() < 3.0;
+    if (on !== promptOn) {
+      promptOn = on;
+      promptEl.style.opacity = on ? '1' : '0';
+      promptEl.style.transform = on ? 'translate(-50%,0)' : 'translate(-50%,8px)';
+    }
+    if (renderer.domElement.style.cursor !== (S.onFoot ? 'grab' : 'default') && dragId < 0) renderer.domElement.style.cursor = S.onFoot ? 'grab' : 'default';
   }
 
   /* ------------------------------------------------------------------ main loop */
@@ -753,20 +958,26 @@ function boot(host: HTMLElement): () => void {
       raf = requestAnimationFrame(frame);
       return;
     }
-    bridge.player.x = S.x; bridge.player.z = S.z; bridge.player.yaw = S.yaw; bridge.player.speed = S.speed;
     S.sigT += dt;
     updateTime(dt);
     applyEnvironment();
     city.setSignals(signalState(S.sigT).ns, signalState(S.sigT).ew);
     updatePlayer(dt);
+    updateWalker(dt);
+    updatePeds(dt);
     updateTraffic(dt);
     updateWorld();
     updateCamera(dt);
+    updateCockpit(dt);
+    updatePrompt();
+    bridge.player.x = act.x; bridge.player.z = act.z; bridge.player.yaw = act.yaw;
+    bridge.player.speed = S.onFoot ? walker.speed : S.speed; bridge.player.onFoot = S.onFoot;
+    bridge.car.x = S.x; bridge.car.z = S.z; bridge.car.yaw = S.yaw;
     if (S.mode === 'play' && Math.floor(now / 2000) !== Math.floor((now - dt * 1000) / 2000)) saveBest();
     const info = updateHUD(dt);
     if (info)
       updateAudio(audio, {
-        throttle: S.throttle, gear: info.gear, kmh: info.kmh, playing: S.mode === 'play',
+        throttle: S.throttle, gear: info.gear, kmh: info.kmh, playing: S.mode === 'play' && !S.onFoot,
         speed: S.speed, maxSpeed: MAX_SPEED, skid: S.skid,
       });
     renderer.shadowMap.needsUpdate = true;

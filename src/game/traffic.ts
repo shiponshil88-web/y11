@@ -20,6 +20,8 @@ export interface AICar {
 export interface PlayerState { x: number; z: number; yaw: number; vx: number; vz: number; speed: number }
 export interface TrafficCtx {
   player: PlayerState;
+  /** where spawning / recycling is centred (the character while on foot); defaults to the player car */
+  focus?: { x: number; z: number };
   collide: boolean;
   light: (dir: number) => number;
   view: [number, number];
@@ -235,6 +237,7 @@ export class Traffic {
 
   update(dt: number, ctx: TrafficCtx) {
     const pl = ctx.player;
+    const fc = ctx.focus ?? pl;
     const pCircles = carCircles(pl.x, pl.z, pl.yaw, false);
     const aliveCars = this.cars.filter((c) => c.alive);
     const circlesCache = new Map<AICar, Circ[]>();
@@ -242,7 +245,7 @@ export class Traffic {
 
     for (const c of this.cars) {
       if (!c.alive) {
-        if (this.spawn(c, pl, 160, 430, ctx.view) === false) c.group.visible = false;
+        if (this.spawn(c, fc as PlayerState, 160, 430, ctx.view) === false) c.group.visible = false;
         continue;
       }
       const dv = DIRV[c.dir];
@@ -349,7 +352,7 @@ export class Traffic {
       }
 
       // far away -> recycle near the player again
-      if (Math.hypot(c.x - pl.x, c.z - pl.z) > 540) c.alive = false;
+      if (Math.hypot(c.x - fc.x, c.z - fc.z) > 540) c.alive = false;
 
       c.nm -= dt;
       c.group.position.set(c.x, 0, c.z);

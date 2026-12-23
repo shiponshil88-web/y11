@@ -53,7 +53,9 @@ export function buildSedan(bodyMat: THREE.Material, tail: THREE.Material, withUn
   const g = new THREE.Group();
   g.add(box(1.9, 0.5, 4.3, bodyMat, 0, 0.62, 0));
   g.add(box(1.6, 0.46, 2.0, glassMat, 0, 1.1, 0.25));
-  g.add(box(1.5, 0.05, 1.6, bodyMat, 0, 1.35, 0.25));
+  const roof = box(1.5, 0.05, 1.6, bodyMat, 0, 1.35, 0.25);
+  roof.name = 'roof'; // hidden while the cockpit camera sits inside the cabin
+  g.add(roof);
   g.add(box(1.7, 0.1, 0.06, tail, 0, 0.74, 2.16, false));
   g.add(box(0.45, 0.14, 0.06, headMat, -0.68, 0.66, -2.16, false), box(0.45, 0.14, 0.06, headMat, 0.68, 0.66, -2.16, false));
   addWheels(g, 0.95, -1.4, 1.4);

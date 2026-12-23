@@ -169,7 +169,30 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.restore();
       }
 
-      // player
+      // pedestrians (NPCs): visible once you zoom in, or whenever you are walking
+      if (bridge.player.onFoot || v.k >= 2.5) {
+        ctx.fillStyle = 'rgba(190,255,170,.9)';
+        const r = Math.max(1.6, Math.min(3.2, 0.7 * sc));
+        for (const q of bridge.peds) {
+          const sx = toX(q.x), sy = toY(q.z);
+          if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+          ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+        }
+      }
+
+      // parked car (only drawn as its own marker while you are on foot)
+      if (bridge.player.onFoot) {
+        const c = bridge.car, sx = toX(c.x), sy = toY(c.z);
+        const L = Math.max(7, 4.6 * sc), Wd = Math.max(4, 2 * sc);
+        ctx.save();
+        ctx.translate(sx, sy); ctx.rotate(-c.yaw);
+        ctx.fillStyle = '#ff2bd6'; ctx.shadowColor = '#ff2bd6'; ctx.shadowBlur = 12;
+        ctx.fillRect(-Wd / 2, -L / 2, Wd, L);
+        ctx.restore();
+        label('YOUR CAR', sx, sy + L / 2 + 12, '#f9a8d4', 10);
+      }
+
+      // player (car arrow, or a walking dot with a view cone)
       {
         const p = bridge.player, sx = toX(p.x), sy = toY(p.z);
         const z = Math.max(9, Math.min(17, 2.6 * sc));
@@ -180,11 +203,21 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.beginPath(); ctx.arc(0, 0, z * (1.4 + pulse * 1.3), 0, Math.PI * 2); ctx.stroke();
         ctx.rotate(-p.yaw);
         ctx.fillStyle = '#22d3ee'; ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.moveTo(0, -z); ctx.lineTo(z * 0.7, z * 0.8); ctx.lineTo(0, z * 0.38); ctx.lineTo(-z * 0.7, z * 0.8);
-        ctx.closePath(); ctx.fill();
+        if (p.onFoot) {
+          const cone = ctx.createRadialGradient(0, 0, 0, 0, 0, z * 3.2);
+          cone.addColorStop(0, 'rgba(34,211,238,.5)'); cone.addColorStop(1, 'rgba(34,211,238,0)');
+          ctx.save(); ctx.shadowBlur = 0; ctx.fillStyle = cone;
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, z * 3.2, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62); ctx.closePath(); ctx.fill();
+          ctx.restore();
+          ctx.beginPath(); ctx.arc(0, 0, z * 0.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(0, -z); ctx.lineTo(z * 0.7, z * 0.8); ctx.lineTo(0, z * 0.38); ctx.lineTo(-z * 0.7, z * 0.8);
+          ctx.closePath(); ctx.fill();
+        }
         ctx.restore();
-        label('YOU', sx, sy + z * 1.9 + 8, '#67e8f9', 10);
+        label(p.onFoot ? 'YOU (ON FOOT)' : 'YOU', sx, sy + z * 1.9 + 8, '#67e8f9', 10);
       }
 
       if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(v.k * 100)}%`;
@@ -218,7 +251,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
           <span className="glass min-w-[58px] px-3 py-1.5 text-center text-xs font-bold text-white"><span ref={zoomLabel}>100%</span></span>
           <button className={btn} onClick={() => api.current.zoomBy(1.5)} title="Zoom in">+</button>
-          <button className={btn} onClick={() => api.current.locate()} title="Centre on your car">⌖ FIND ME</button>
+          <button className={btn} onClick={() => api.current.locate()} title="Centre on yourself">⌖ FIND ME</button>
           <button className={btn} onClick={() => api.current.overview()} title="Show the whole city">FULL CITY</button>
           <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
         </div>
@@ -228,6 +261,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex flex-col items-center gap-2 text-[10px] sm:bottom-6 sm:text-[11px]">
         <div className="glass flex flex-wrap items-center justify-center gap-x-5 gap-y-1 px-4 py-2">
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-cyan-300" />YOU</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-fuchsia-500" />PARKED CAR</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-lime-200" />PEDESTRIANS</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-rose-400" />TRAFFIC</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-200" />TRUCK</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-400" />SLIP ROAD</span>
@@ -328,6 +363,15 @@ export default function App() {
           </div>
         </div>
 
+        {/* enter-vehicle prompt (shown on foot, within 3 m of the driver's door) */}
+        <div
+          id="enterPrompt"
+          className="glass absolute left-1/2 bottom-[21%] flex items-center gap-3 px-5 py-2.5 text-sm sm:text-base text-white"
+          style={{ opacity: 0, transform: 'translate(-50%,8px)', transition: 'opacity .25s, transform .25s', borderColor: 'rgba(34,211,238,.55)', boxShadow: '0 0 22px rgba(34,211,238,.35)' }}
+        >
+          <span>Press <b className="text-cyan-300">[F]</b> to Enter Vehicle</span>
+        </div>
+
         {/* toast */}
         <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
 
@@ -350,10 +394,18 @@ export default function App() {
 
         {/* bottom-right controls */}
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] sm:text-[11px] opacity-80 text-center leading-5 hidden lg:block">
-          W/↑ THROTTLE &nbsp; S/↓ BRAKE · REVERSE<br />
-          A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
-          C CAMERA &nbsp; <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; V RESET TO LANE<br />
-          <span className="text-cyan-300">T TIME OF DAY</span>
+          <div id="helpDrive">
+            W/↑ THROTTLE &nbsp; S/↓ BRAKE · REVERSE<br />
+            A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
+            C CAMERA (CHASE · HOOD · COCKPIT · FAR) &nbsp; <span className="text-cyan-300">F EXIT CAR</span><br />
+            <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; V RESET TO LANE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span>
+          </div>
+          <div id="helpFoot" style={{ display: 'none' }}>
+            WASD/ARROWS WALK &nbsp; <span className="text-fuchsia-300">SHIFT SPRINT</span> &nbsp; SPACE JUMP<br />
+            DRAG MOUSE / Q E ORBIT CAMERA &nbsp; C 1ST / 3RD PERSON<br />
+            <span className="text-cyan-300">F ENTER CAR (WITHIN 3 M OF THE DRIVER DOOR)</span><br />
+            <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span>
+          </div>
         </div>
       </div>
 
@@ -367,7 +419,8 @@ export default function App() {
         <div id="startPrompt" className="mt-10 text-lg sm:text-xl font-black text-amber-300">GENERATING CITY…</div>
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
-          C camera · M map · N mute · V reset to lane · T time of day<br />
+          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · N mute · V reset to lane · T time of day<br />
+          On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
           Engine audio is synthesized live — turn your sound on.
         </div>
       </div>
