@@ -19,6 +19,8 @@ export interface WalkEnv {
   /** the player's own car (solid box) */
   car: { x: number; z: number; yaw: number; gy: number };
   cars: readonly CarLike[];
+  /** roof height above a point (underground only): keeps the camera inside the cave */
+  ceilH?: (x: number, z: number) => number;
 }
 
 export class Walker {
@@ -194,7 +196,8 @@ export class Walker {
     for (let i = 0; i < 12 && blocked(px + sn * cp * d, pz + cs * cp * d); i++) d *= 0.82; // pull in when a wall is behind us
     d = Math.max(d, 0.9);
     const cx = px + sn * cp * d, cz = pz + cs * cp * d;
-    const cy = Math.max(py + sp * d, env.groundH(cx, cz) + 0.35);
+    let cy = Math.max(py + sp * d, env.groundH(cx, cz) + 0.35);
+    if (env.ceilH) cy = Math.min(cy, Math.max(env.ceilH(cx, cz) - 0.3, env.groundH(cx, cz) + 0.35));
     camera.position.set(cx, cy, cz);
     camera.lookAt(px, py - 0.12, pz); // the pivot sits right of the head, so the hero frames on the left third of the screen
     return 62 + sprintF * 10;

@@ -7,6 +7,7 @@ import {
 } from './config';
 import { buildMall, type Mall } from './mall';
 import { buildBeach, type Beach } from './beach';
+import { buildCave, type Cave } from './cave';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
 import {
   type Pt, roundedRectPoly, roundedPolygon, arcPts, sdPoly, sdRoundBox, sdSegment, extrudeRamp, MarkBuilder,
@@ -45,6 +46,8 @@ export interface City {
   mall: Mall;
   /** west beach + ocean (animated water, sunset / moon reflections) */
   beach: Beach;
+  /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
+  cave: Cave;
 }
 
 /* slip geometry shared with AI + markings */
@@ -805,11 +808,14 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   void rpick;
 
   /* ------------------------------------------------------------------ west beach, ocean and pier */
-  const beach = buildBeach(root, obstacles);
+  const cave = buildCave(root, obstacles);
+  const beach = buildBeach(root, obstacles, cave);
 
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
   const groundH = (x: number, z: number): number => {
+    const cg = cave.groundH(x, z); // underground floor while the player is inside Bonnie's Puh
+    if (cg !== null) return cg;
     let h = 0;
     const bi = Math.floor((x - nodeX(0)) / P), bj = Math.floor((z - nodeZ(0)) / P);
     if (bi >= 0 && bi < NBLK && bj >= 0 && bj < NBLK) {
@@ -836,6 +842,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map },
-    beach, mall,
+    beach, mall, cave,
   };
 }

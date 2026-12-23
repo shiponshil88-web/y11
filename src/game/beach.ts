@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RING_IN, BEACH_X0, WATER_Y, SHORE_X, BEACH_HZ, PIER, sandH, nodeZ, NODES } from './config';
 import { makeCanvas, mulberry32, rr, type Rng } from './math';
 import { sdRoundBox } from './geom';
+import type { Cave } from './cave';
 
 /** minimal obstacle shape (structurally identical to city.ts `Obstacle`, declared here to avoid an import cycle) */
 export interface BeachObstacle {
@@ -286,7 +287,7 @@ const WATER_FS = /* glsl */ `
   }`;
 
 /* ------------------------------------------------------------------ build the whole beach */
-export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach {
+export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?: Cave): Beach {
   const rng: Rng = mulberry32(88123);
   const group = new THREE.Group();
   root.add(group);
@@ -319,6 +320,22 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach
     g.computeVertexNormals();
     const tex = sandTexture();
     const mat = new THREE.MeshStandardMaterial({ color: SAND, map: tex, bumpMap: tex, bumpScale: 0.03, vertexColors: true, roughness: 1, metalness: 0 });
+    if (cave) {
+      // Bonnie's Puh: cut the open part of the cave ramp out of the sand (mask texture, see cave.ts)
+      const { tex, rect } = cave.hole;
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uHole = { value: tex };
+        sh.uniforms.uHoleRect = { value: new THREE.Vector4(rect[0], rect[1], rect[2], rect[3]) };
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vCaveXZ;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCaveXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vCaveXZ; uniform sampler2D uHole; uniform vec4 uHoleRect;')
+          .replace('void main() {', `void main() {
+            vec2 huv = (vCaveXZ - uHoleRect.xy) / uHoleRect.zw;
+            if (huv.x > 0.0 && huv.y > 0.0 && huv.x < 1.0 && huv.y < 1.0 && (texture2D(uHole, huv).r - 0.5) * 8.0 > 0.05) discard;`);
+      };
+    }
     const sand = new THREE.Mesh(g, mat);
     sand.receiveShadow = true;
     group.add(sand);
@@ -385,6 +402,8 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach
     const { trunk, fronds } = palmTemplates();
     const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     const frondMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
+    // (palms that would stand on Bonnie's Puh are dropped; the random sequence is untouched so the rest of the beach is identical)
+    if (cave) for (let i = palmSpots.length - 1; i >= 0; i--) if (cave.nearSite(palmSpots[i].x, palmSpots[i].z)) palmSpots.splice(i, 1);
     const it = new THREE.InstancedMesh(trunk, trunkMat, palmSpots.length);
     const ifr = new THREE.InstancedMesh(fronds, frondMat, palmSpots.length);
     palmSpots.forEach((p, i) => {
@@ -407,6 +426,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach
     const place = new THREE.Matrix4().compose(
       new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, rng() * 6.28, rr(rng, -0.1, 0.1))), new THREE.Vector3(1, 1, 1),
     );
+    if (cave?.nearSite(x, z)) return;
     const pole = paint(new THREE.CylinderGeometry(0.035, 0.045, 2.4, 6), solid('#e5e7eb'));
     pole.translate(0, 1.2, 0);
     const canopy = paint(new THREE.ConeGeometry(1.3, 0.5, 12, 1, true), (t) => (t % 2 ? WHITE : ac));
@@ -418,6 +438,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach
     circle(x, z, 0.32);
   };
   const addChair = (x: number, z: number, yaw: number, accent: string) => {
+    if (cave?.nearSite(x, z)) return;
     const ac = new THREE.Color(accent);
     const place = M4(x, 0, z, yaw);
     const parts: THREE.BufferGeometry[] = [];
@@ -434,6 +455,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[]): Beach
     box(x, z, 0.4, 0.4);
   };
   const addTowel = (x: number, z: number, yaw: number, accent: string) => {
+    if (cave?.nearSite(x, z)) return;
     const ac = new THREE.Color(accent);
     const g = new THREE.BoxGeometry(0.85, 0.03, 1.8); g.translate(0, 0.015, 0);
     const p = paint(g, (t) => (Math.floor(t / 2) % 2 ? WHITE : ac));

@@ -44,7 +44,7 @@ export function initAudio(muted: boolean): AudioRig | null {
   return { ctx, master, o1, o2, lp, eg, wind, skid, music };
 }
 
-export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump') {
+export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump' | 'pick' | 'clink' | 'coin') {
   if (!audio) return;
   const { ctx, master } = audio, t = ctx.currentTime;
   const o = ctx.createOscillator(), g = ctx.createGain();
@@ -54,6 +54,26 @@ export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump') {
     o.frequency.setValueAtTime(600, t); o.frequency.exponentialRampToValueAtTime(1400, t + 0.15);
     g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
     o.start(t); o.stop(t + 0.22);
+  } else if (kind === 'pick') { // pickaxe biting into glowing rock: noisy thud + bright crystal ping
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.14);
+    g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.start(t); o.stop(t + 0.2);
+    const ping = ctx.createOscillator(), pg = ctx.createGain();
+    ping.type = 'sine'; ping.connect(pg); pg.connect(master);
+    ping.frequency.setValueAtTime(1320, t + 0.02); ping.frequency.exponentialRampToValueAtTime(1980, t + 0.12);
+    pg.gain.setValueAtTime(0.0001, t); pg.gain.exponentialRampToValueAtTime(0.1, t + 0.03); pg.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    ping.start(t); ping.stop(t + 0.4);
+  } else if (kind === 'clink') { // swing that hits nothing / a spent vein
+    o.type = 'square';
+    o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(260, t + 0.07);
+    g.gain.setValueAtTime(0.07, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    o.start(t); o.stop(t + 0.12);
+  } else if (kind === 'coin') { // little two-note coin chime
+    o.type = 'sine';
+    o.frequency.setValueAtTime(988, t); o.frequency.setValueAtTime(1480, t + 0.08);
+    g.gain.setValueAtTime(0.11, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    o.start(t); o.stop(t + 0.36);
   } else if (kind === 'bump') {
     o.type = 'triangle';
     o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.2);

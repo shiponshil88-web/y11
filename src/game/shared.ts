@@ -11,6 +11,8 @@ export interface MapData {
   ringIn: number; pitch: number; nodes: number;
   /** Edenfall Galleria luxury mall (minimap + full map) */
   mall?: MallMapData;
+  /** Bonnie's Puh cave entrance (map pin) */
+  cave?: { x: number; z: number; name: string };
   /** west beach + ocean (map only) */
   beach?: {
     palms: MapPt[]; umbrellas: { x: number; z: number; c: string }[];

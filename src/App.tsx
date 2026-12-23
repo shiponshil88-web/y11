@@ -224,6 +224,35 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.restore();
       }
 
+      // BONNIE'S PUH pin
+      if (map.cave) {
+        const cx = toX(map.cave.x), cy = toY(map.cave.z);
+        const pulse = 0.5 + 0.5 * Math.sin(now / 380);
+        const pr = Math.max(8, Math.min(15, 2.8 * sc + 6));
+        ctx.save();
+        ctx.shadowColor = '#ff2fa0'; ctx.shadowBlur = 12;
+        ctx.fillStyle = 'rgba(40,6,30,.92)'; ctx.strokeStyle = `rgba(255,110,200,${0.7 + 0.3 * pulse})`; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(cx, cy - pr * 1.9, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ff7ac8';
+        ctx.beginPath(); ctx.moveTo(cx - pr * 0.55, cy - pr * 1.55); ctx.lineTo(cx + pr * 0.55, cy - pr * 1.55); ctx.lineTo(cx, cy - pr * 0.2); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ffd1ec'; ctx.font = `900 ${pr * 1.1}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('⛏', cx, cy - pr * 1.9);
+        ctx.restore();
+        ctx.save();
+        ctx.lineJoin = 'round';
+        const fs2 = Math.max(9, Math.min(15, 2.4 * sc + 5));
+        ctx.font = `800 ${fs2}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(6,10,22,.95)'; ctx.strokeText("BONNIE'S PUH", cx, cy + 12);
+        ctx.fillStyle = '#ffb3e1'; ctx.fillText("BONNIE'S PUH", cx, cy + 12);
+        if (v.k >= 2.2) {
+          ctx.font = `700 ${Math.max(8, fs2 * 0.62)}px Orbitron, sans-serif`;
+          ctx.lineWidth = 3; ctx.strokeText('PINK CAVE · PICKAXE MINING +10 CC', cx, cy + 12 + fs2 * 1.1);
+          ctx.fillStyle = '#ffe1f3'; ctx.fillText('PINK CAVE · PICKAXE MINING +10 CC', cx, cy + 12 + fs2 * 1.1);
+        }
+        ctx.restore();
+      }
+
       // traffic
       for (const c of bridge.cars) {
         if (!c.alive) continue;
@@ -314,7 +343,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -340,6 +369,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#e6ccb2]" />WEST BEACH</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-600" />OCEAN</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH CAVE</span>
         </div>
         <div className="opacity-80">
           <span className="text-cyan-300">DRAG</span> PAN · <span className="text-cyan-300">SCROLL</span> ZOOM · <Kbd>M</Kbd> / <Kbd>ESC</Kbd> CLOSE · NORTH UP
@@ -434,6 +464,24 @@ export default function App() {
               <span>DIST <b id="dist" className="text-cyan-300">0.0</b> KM</span>
             </div>
           </div>
+          {/* economy: CC balance (Cum Coins) + passive cruising income timer */}
+          <div className="glass relative mt-2 min-w-[190px] px-4 py-2.5" title="CC = Cum Coins · +5 CC every 30 s of driving or exploring · +10 CC per pickaxe swing in Bonnie's Puh" style={{ borderColor: 'rgba(255,110,200,.4)', boxShadow: '0 0 18px rgba(255,47,160,.18)' }}>
+            <div className="flex items-end justify-between">
+              <div>
+                <div className="text-[10px] opacity-70">BALANCE</div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="inline-flex h-5 w-5 translate-y-[3px] items-center justify-center rounded-full text-[9px] font-black text-[#4a0d37]" style={{ background: 'radial-gradient(circle at 35% 30%,#ffe3f4,#ff5fb8 70%)', boxShadow: '0 0 10px rgba(255,95,184,.7)' }}>C</span>
+                  <span id="ccBal" className="text-2xl font-black text-white tabular-nums transition-colors duration-300">500</span>
+                  <span className="text-sm font-black text-pink-300">CC</span>
+                </div>
+              </div>
+              <div id="ccNext" className="pb-1 text-[9px] text-pink-200/70">+5 CC IN 30S</div>
+            </div>
+            <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/10">
+              <div id="ccBar" className="h-full rounded-full" style={{ width: '0%', background: 'linear-gradient(90deg,#ff5fb8,#fcd34d)' }} />
+            </div>
+            <div id="ccPops" className="pointer-events-none absolute left-1/2 top-0 h-0 w-0" />
+          </div>
         </div>
 
         {/* top-right: time + minimap */}
@@ -481,6 +529,14 @@ export default function App() {
           <span>Press <b className="text-cyan-300">[F]</b> to Enter Vehicle</span>
         </div>
 
+        {/* pickaxe / mining hint (Bonnie's Puh) + big floating +10 CC */}
+        <div
+          id="mineHint"
+          className="glass absolute left-1/2 bottom-[27%] -translate-x-1/2 px-5 py-2 text-sm text-pink-100 sm:text-base"
+          style={{ opacity: 0, transition: 'opacity .25s', borderColor: 'rgba(255,150,210,.45)' }}
+        />
+        <div id="centerPops" className="pointer-events-none absolute left-1/2 top-[40%] h-0 w-0" />
+
         {/* toast */}
         <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
 
@@ -500,13 +556,15 @@ export default function App() {
             A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
             C CAMERA (CHASE · HOOD · COCKPIT · FAR) &nbsp; <span className="text-cyan-300">F EXIT CAR</span><br />
             <span className="text-cyan-300">M MAP</span> &nbsp; V RESET TO LANE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
-            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE
+            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE<br />
+            <span className="text-pink-300">BONNIE'S PUH (WEST BEACH): F EXIT CAR · WALK DOWN THE PINK ENTRANCE · X PICKAXE</span>
           </div>
           <div id="helpFoot" style={{ display: 'none' }}>
             WASD/ARROWS WALK &nbsp; <span className="text-fuchsia-300">SHIFT SPRINT</span> &nbsp; SPACE JUMP<br />
             DRAG MOUSE / Q E ORBIT CAMERA &nbsp; C 1ST / 3RD PERSON<br />
             <span className="text-cyan-300">F ENTER CAR (WITHIN 3 M OF THE DRIVER DOOR)</span><br />
             <span className="text-cyan-300">M MAP</span> &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
+            <span className="text-pink-300">IN BONNIE'S PUH: X EQUIP PICKAXE · R / CLICK SWING (+10 CC)</span><br />
             <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE
           </div>
         </div>
@@ -526,6 +584,7 @@ export default function App() {
           Drive west to the open sunset beach &amp; pier · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
+          <span className="text-pink-300">You start with 500 CC · earn +5 CC every 30 s of driving / exploring · Bonnie's Puh (pink cave, west beach): X pickaxe, R / click to mine +10 CC</span><br />
           Engine audio is synthesized live — turn your sound on.
         </div>
       </div>

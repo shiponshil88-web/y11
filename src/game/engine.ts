@@ -18,6 +18,7 @@ import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
 import { musicPlayer } from './music';
 import { moonTex } from './beach';
+import { economy, CRUISE_INCOME, CRUISE_PERIOD } from './economy';
 
 const MAX_SPEED = 78;
 const REV_MAX = 14;
@@ -157,10 +158,12 @@ function boot(host: HTMLElement): () => void {
   player.add(cockpit.group);
   const roofMesh = player.getObjectByName('roof');
   const walker = new Walker(scene);
+  const cave = city.cave; // Bonnie's Puh
+  cave.attach(walker.human, camera);
   // drift effects: 300-quad ring buffer of skid marks + pooled tyre smoke
   const skids = new SkidMarks(scene, 300);
   const smoke = new TireSmoke(scene, 160);
-  bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES };
+  bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
   bridge.playing = false;
   bridge.paused = false;
@@ -239,6 +242,8 @@ function boot(host: HTMLElement): () => void {
   }
   musicPlayer.onNotice = toast;
   cleanups.push(() => { musicPlayer.onNotice = null; musicPlayer.detach(); });
+  cave.onNotice = toast;
+  cleanups.push(() => { cave.onNotice = null; cave.onMine = null; });
 
   /* ------------------------------------------------------------------ game state */
   const START_X = nodeX(CEN) + LANE_O[1], START_Z = nodeZ(CEN) + 100;
@@ -263,7 +268,7 @@ function boot(host: HTMLElement): () => void {
   function resetRun() {
     Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, invuln: 0, driftPts: 0 });
     S.camYaw = 0;
-    S.onFoot = false; S.parking = false; walker.despawn();
+    S.onFoot = false; S.parking = false; walker.despawn(); cave.reset();
     traffic.reset(S);
   }
   /* V: put the car back on the nearest right-hand lane, pointing along the avenue */
@@ -356,6 +361,10 @@ function boot(host: HTMLElement): () => void {
         if (e.shiftKey || !musicPlayer.hasTracks) setMuted(!S.muted); else musicPlayer.next();
         break;
       case 'KeyV': if (S.mode === 'play' && !S.onFoot) snapToRoad(); break;
+      case 'KeyX': // equip / stow the pickaxe (Bonnie's Puh)
+        if (S.mode === 'play') toast(S.onFoot ? cave.toggleEquip() : "GET OUT OF THE CAR (F) AND WALK INTO BONNIE'S PUH ON THE WEST BEACH");
+        break;
+      case 'KeyR': swingPick(); break;
     }
     startGameMode();
   });
@@ -364,13 +373,21 @@ function boot(host: HTMLElement): () => void {
   // mouse drag orbits the over-the-shoulder camera / looks around in first person
   let dragId = -1, dragX = 0, dragY = 0;
   const cvs = renderer.domElement;
-  const onDown = (e: PointerEvent) => { if (S.mode !== 'play' || !S.onFoot || bridge.paused) return; dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY; cvs.setPointerCapture(e.pointerId); cvs.style.cursor = 'grabbing'; };
+  const onDown = (e: PointerEvent) => { if (S.mode !== 'play' || !S.onFoot || bridge.paused) return; dragId = e.pointerId; dragX = e.clientX; dragY = e.clientY; downT = performance.now(); downX = e.clientX; downY = e.clientY; dragMoved = 0; cvs.setPointerCapture(e.pointerId); cvs.style.cursor = 'grabbing'; };
   const onMove = (e: PointerEvent) => {
     if (e.pointerId !== dragId || !S.onFoot) return;
+    dragMoved = Math.max(dragMoved, Math.hypot(e.clientX - downX, e.clientY - downY));
     walker.look(-(e.clientX - dragX) * 0.0052, (e.clientY - dragY) * 0.0042);
     dragX = e.clientX; dragY = e.clientY;
   };
-  const onUp = (e: PointerEvent) => { if (e.pointerId === dragId) { dragId = -1; cvs.style.cursor = S.onFoot ? 'grab' : 'default'; } };
+  let downT = 0, downX = 0, downY = 0, dragMoved = 0;
+  const onUp = (e: PointerEvent) => {
+    if (e.pointerId === dragId) {
+      dragId = -1; cvs.style.cursor = S.onFoot ? 'grab' : 'default';
+      // a quick click (not a camera drag) swings the pickaxe
+      if (performance.now() - downT < 350 && dragMoved < 7 && cave.state.equipped) swingPick();
+    }
+  };
   cvs.addEventListener('pointerdown', onDown);
   cvs.addEventListener('pointermove', onMove);
   cvs.addEventListener('pointerup', onUp);
@@ -450,6 +467,7 @@ function boot(host: HTMLElement): () => void {
       moonDir, moonI: clamp(ENV.star, 0, 1), light: dayF * dayF * (3 - 2 * dayF), lamp: ENV.lamp,
     });
     city.mall.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, hor: ENV.hor });
+    cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
     city.beaconMat.emissiveIntensity = (0.35 + ENV.neon * 0.6) * (0.55 + 0.45 * Math.sin(nowMs * 0.004));
@@ -464,6 +482,20 @@ function boot(host: HTMLElement): () => void {
     const laneF = ENV.lane;
     city.laneMat.color.setScalar(laneF);
     city.yellowMat.color.copy(yellowBase).multiplyScalar(laneF / 0.9);
+  }
+
+  /* underground: the sun is gone, the character is lit by the pink glow and the distance fades into dark rock */
+  const caveFog = new THREE.Color('#1c0a1e'), caveHemi = new THREE.Color('#ff86cc'), caveGnd = new THREE.Color('#3b1b2c');
+  function applyCaveLight() {
+    const u = cave.state.light;
+    if (u < 0.003) return;
+    hemi.intensity = lerp(hemi.intensity, 1.35, u);
+    hemi.color.lerp(caveHemi, u * 0.8); hemi.groundColor.lerp(caveGnd, u * 0.8);
+    sun.intensity *= 1 - 0.92 * u;
+    (scene.background as THREE.Color).lerp(caveFog, u);
+    const f = scene.fog as THREE.Fog;
+    f.color.lerp(caveFog, u);
+    f.near = lerp(f.near, 6, u); f.far = lerp(f.far, 75, u);
   }
 
   /* ------------------------------------------------------------------ player physics (full 2D, heading + velocity) */
@@ -711,7 +743,7 @@ function boot(host: HTMLElement): () => void {
     }
     return false;
   };
-  const walkEnv = { groundH: city.groundH, obstacles, car: S, cars: traffic.cars };
+  const walkEnv = { groundH: city.groundH, obstacles, car: S, cars: traffic.cars, ceilH: cave.ceilH };
   // smooth hand-over between camera rigs (chase <-> hood <-> cockpit <-> on foot)
   const camPrev = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), key: '' };
   const trans = { t: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
@@ -797,10 +829,51 @@ function boot(host: HTMLElement): () => void {
     score: $('score'), best: $('best'), dist: $('dist'), gear: $('gear'), speed: $('speed'), cam: $('camMode'),
     timeLabel: $('timeLabel'), timeMark: $('timeMark'), clock: $('clockLabel'),
     loc: $('locLabel'),
+    cc: $('ccBal'), ccBar: $('ccBar'), ccNext: $('ccNext'), mine: $('mineHint'),
   };
   const PHASE_UI: Record<string, [string, string]> = {
     day: ['☀ DAY', '#7dd3fc'], morning: ['🌤 MORNING', '#7dd3fc'], afternoon: ['☀ AFTERNOON', '#fcd34d'], sunset: ['🌇 SUNSET', '#fb923c'], night: ['🌃 NIGHT', '#a78bfa'], dawn: ['🌅 DAWN', '#fcd34d'],
   };
+
+  /* ------------------------------------------------------------------ economy: CC balance, passive income, popups */
+  function ccPop(text: string, kind: 'mine' | 'cruise') {
+    const mk = (host: HTMLElement, style: string) => {
+      const d = document.createElement('div');
+      d.className = 'pop';
+      d.style.cssText = style;
+      d.textContent = text;
+      host.appendChild(d);
+      setTimeout(() => d.remove(), 1400);
+    };
+    if (kind === 'mine') {
+      mk($('centerPops'), 'color:#ffb3e1;font-size:30px;text-shadow:0 0 16px #ff2fa0,0 0 34px #ff2fa0');
+      mk($('ccPops'), 'color:#ffb3e1;font-size:14px;top:6px');
+    } else mk($('ccPops'), 'color:#fcd34d;font-size:13px;top:6px');
+  }
+  let ccFlash = 0;
+  H.cc.textContent = economy.balance.toLocaleString();
+  const offEco = economy.subscribe((bal, delta) => {
+    H.cc.textContent = bal.toLocaleString();
+    ccFlash = delta > 0 ? 1 : -1;
+    H.cc.style.color = delta > 0 ? '#fde68a' : '#fb7185';
+    setTimeout(() => { H.cc.style.color = ''; }, 380);
+  });
+  cleanups.push(offEco);
+  void ccFlash;
+  // passive cruising income: +5 CC for every 30 s spent driving or exploring (standing still does not count)
+  let cruiseT = 0, moveGrace = 0;
+  function updateIncome(dt: number) {
+    if (S.mode !== 'play') return;
+    const moving = S.onFoot ? walker.speed > 0.4 : S.speed > 1.2;
+    moveGrace = moving ? 2.5 : Math.max(0, moveGrace - dt); // short stops (red lights, mining) don't pause the timer
+    if (moveGrace > 0 || (S.onFoot && cave.state.swing >= 0)) cruiseT += dt;
+    if (cruiseT >= CRUISE_PERIOD) {
+      cruiseT -= CRUISE_PERIOD;
+      economy.earn(CRUISE_INCOME, 'cruise');
+      ccPop(`+${CRUISE_INCOME} CC · CRUISING`, 'cruise');
+      sfx(audio, 'coin');
+    }
+  }
 
   // minimap: static city map rendered once, then rotated around the player each frame
   const MM_SC = 0.8;
@@ -842,6 +915,16 @@ function boot(host: HTMLElement): () => void {
       g.font = 'bold 16px Orbitron, sans-serif';
       g.fillStyle = '#fff3d6';
       g.fillText('PIER', (bm.pier.x0 + bm.pier.x1) / 2, -16);
+      g.restore();
+    }
+    // Bonnie's Puh: pink pin on the outer edge of the beach
+    {
+      const c = cave.map;
+      g.save();
+      g.shadowColor = '#ff2fa0'; g.shadowBlur = 14;
+      g.fillStyle = '#ff5fb8'; g.beginPath(); g.arc(c.x, c.z, 9, 0, Math.PI * 2); g.fill();
+      g.shadowBlur = 0; g.lineWidth = 2.5; g.strokeStyle = '#fff'; g.stroke();
+      g.fillStyle = '#4a0d37'; g.beginPath(); g.arc(c.x - 1.5, c.z, 4, 0, Math.PI * 2); g.fill();
       g.restore();
     }
     // road area = everything inside the ring hole
@@ -942,6 +1025,20 @@ function boot(host: HTMLElement): () => void {
       }
       mm.restore();
     }
+    // BONNIE'S PUH: upright label when in range
+    {
+      const c = cave.map;
+      const dx = c.x - act.x, dz = c.z - act.z;
+      const lx = s * (dx * cy - dz * sy), ly = s * (dx * sy + dz * cy);
+      if (Math.hypot(lx, ly) < Rpx - 26 * DPR) {
+        mm.save();
+        mm.shadowBlur = 0; mm.textAlign = 'center'; mm.textBaseline = 'middle';
+        mm.font = `800 ${6.2 * DPR}px Orbitron, sans-serif`;
+        mm.lineJoin = 'round'; mm.lineWidth = 2.6 * DPR; mm.strokeStyle = 'rgba(8,12,24,.95)'; mm.fillStyle = '#ffb3e1';
+        mm.strokeText("BONNIE'S PUH", Rpx + lx, Rpx + ly - 11 * DPR); mm.fillText("BONNIE'S PUH", Rpx + lx, Rpx + ly - 11 * DPR);
+        mm.restore();
+      }
+    }
     if (S.onFoot) {
       // pedestrians (tiny dots) + where the car is parked
       mm.shadowBlur = 0;
@@ -1005,6 +1102,17 @@ function boot(host: HTMLElement): () => void {
     const kmh = S.onFoot ? Math.round(walker.speed * 3.6) : Math.round(Math.abs(S.vf) * 3.6);
     const reversing = !S.onFoot && S.vf < -0.8;
     const gear = S.onFoot ? 0 : reversing ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
+    H.ccBar.style.width = Math.min(100, (cruiseT / CRUISE_PERIOD) * 100).toFixed(1) + '%';
+    H.ccNext.textContent = `+${CRUISE_INCOME} CC IN ${Math.max(0, Math.ceil(CRUISE_PERIOD - cruiseT))}S`;
+    {
+      const h = cave.hint();
+      if (h) {
+        H.mine.style.opacity = '1';
+        H.mine.textContent = h.text;
+        H.mine.style.borderColor = h.tone === 'mine' ? 'rgba(255,95,184,.9)' : h.tone === 'warn' ? 'rgba(251,191,36,.7)' : 'rgba(255,150,210,.45)';
+        H.mine.style.boxShadow = h.tone === 'mine' ? '0 0 22px rgba(255,47,160,.55)' : '0 0 14px rgba(255,47,160,.2)';
+      } else H.mine.style.opacity = '0';
+    }
     H.score.textContent = Math.floor(S.score).toLocaleString();
     H.best.textContent = Math.max(S.best, Math.floor(S.score)).toLocaleString();
     H.dist.textContent = (S.dist / 1000).toFixed(1);
@@ -1026,7 +1134,8 @@ function boot(host: HTMLElement): () => void {
     const dx = Math.abs(act.x - nodeX(ci)), dz = Math.abs(act.z - nodeZ(rj));
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
-    const where = inMall(act.x, act.z) ? MALL.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const cz = cave.zone(act.x, act.z);
+    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
@@ -1045,7 +1154,25 @@ function boot(host: HTMLElement): () => void {
     } else {
       act.x = S.x; act.z = S.z; act.yaw = S.yaw;
     }
+    // Bonnie's Puh: underground state, pickaxe pose, ore / particles
+    cave.track(S.onFoot && S.mode === 'play', walker.x, walker.y, walker.z, walker.fpv ? walker.camYaw : walker.yaw, walker.fpv);
+    cave.poseWalker(walker.human, walker.fpv);
+    cave.update(dt, performance.now() / 1000);
   }
+  function swingPick() {
+    if (S.mode !== 'play' || !S.onFoot || bridge.paused) return;
+    const r = cave.swing();
+    if (r.started && r.faceYaw !== null) walker.yaw = r.faceYaw;
+    else if (!r.started && r.msg) toast(r.msg);
+  }
+  cave.onMine = (e) => {
+    if (e.hit) {
+      sfx(audio, 'pick');
+      setTimeout(() => sfx(audio, 'coin'), 110);
+      ccPop(`+${e.reward} CC`, 'mine');
+    } else sfx(audio, 'clink');
+    if (e.msg) toast(e.msg);
+  };
   const pedCar = { x: 0, z: 0, yaw: 0, speed: 0, vx: 0, vz: 0 };
   function updatePeds(dt: number) {
     pedCar.x = S.x; pedCar.z = S.z; pedCar.yaw = S.yaw; pedCar.speed = S.speed; pedCar.vx = S.vx; pedCar.vz = S.vz;
@@ -1081,7 +1208,7 @@ function boot(host: HTMLElement): () => void {
   let last = performance.now();
   let raf = 0;
   const frame = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); // (the first rAF timestamp can precede `last`)
     last = now;
     if (bridge.paused) {
       // full-screen map is open: freeze the simulation, keep rendering the (static) scene
@@ -1094,10 +1221,12 @@ function boot(host: HTMLElement): () => void {
     S.sigT += dt;
     updateTime(dt);
     applyEnvironment();
+    applyCaveLight();
     city.setSignals(signalState(S.sigT).ns, signalState(S.sigT).ew);
     updatePlayer(dt);
     updateEffects(dt);
     updateWalker(dt);
+    updateIncome(dt);
     updatePeds(dt);
     updateTraffic(dt);
     updateWorld();
