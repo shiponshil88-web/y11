@@ -3,7 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   P, NODES, NBLK, W, MED_HW, LANE_O, RF, SLIP_W, CURB_H, RAMP_W, SETBACK, RING_IN, RING_OUT, MEDIAN_PIECES,
   nodeX, nodeZ, nodeOK, DIRV, approachForCorner, slipExists,
+  BEACH_X0, BEACH_DRIVE_X, BEACH_HZ, PIER, sandH, pierH,
 } from './config';
+import { buildBeach, type Beach } from './beach';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
 import {
   type Pt, roundedRectPoly, roundedPolygon, arcPts, sdPoly, sdRoundBox, sdSegment, extrudeRamp, MarkBuilder,
@@ -37,7 +39,9 @@ export interface City {
   setSignals: (ns: number, ew: number) => void;
   /** animates the LED billboards / wrap-around screens (t = seconds, neon = current night-glow level) */
   updateLed: (t: number, neon: number) => void;
-  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][] };
+  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][]; beach: Beach['map'] };
+  /** west beach + ocean (animated water, sunset / moon reflections) */
+  beach: Beach;
 }
 
 /* slip geometry shared with AI + markings */
@@ -70,9 +74,10 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   };
 
   /* ------------------------------------------------------------------ road surface layers */
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshStandardMaterial({ color: 0x252b3a, roughness: 0.95 }));
+  const GROUND_X0 = -(BEACH_X0 + 10); // the open sand + ocean take over west of the west sidewalk
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4500 - GROUND_X0, 9000), new THREE.MeshStandardMaterial({ color: 0x252b3a, roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.05;
+  ground.position.set((4500 + GROUND_X0) / 2, -0.05, 0);
   ground.receiveShadow = true;
   root.add(ground);
 
@@ -112,14 +117,24 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     }
   // fringe ring (slab with the whole road network cut out as a rounded hole)
   {
-    const outer = roundedRectPoly(0, 0, RING_OUT, RING_OUT, 14, 6);
+    // west side: only a narrow avenue sidewalk, which steps straight onto the open beach (no boulevard)
+    const outer = roundedRectPoly((RING_OUT - BEACH_X0) / 2, 0, (RING_OUT + BEACH_X0) / 2, RING_OUT, 14, 6);
     const hole = roundedRectPoly(0, 0, RING_IN, RING_IN, RF, 12);
     slabGeos.push(extrudeRamp(outer, CURB_H, RAMP_W, [hole]));
     // invisible edge of the world (the only non-building collision): the far side of the fringe ring
+    // (union of: the city box, the open beach down to the waterline, and the pier corridor / T-head)
     const EDGE = RING_OUT - 4;
+    const bcx = (BEACH_DRIVE_X + -400) / 2, bhx = (-400 - BEACH_DRIVE_X) / 2;
+    const pcx = (PIER.ramp0 + PIER.headEnd) / 2, phx = (PIER.ramp0 - PIER.headEnd) / 2 + 2;
+    const hcx = (PIER.end + PIER.headEnd) / 2, hhx = Math.abs(PIER.end - PIER.headEnd) / 2 + 2;
     obstacles.push({
       minx: -1e9, maxx: 1e9, minz: -1e9, maxz: 1e9,
-      sd: (x, z) => -sdRoundBox(x, z, 0, 0, EDGE, EDGE, 14),
+      sd: (x, z) => Math.max(
+        -sdRoundBox(x, z, 0, 0, EDGE, EDGE, 14),
+        -sdRoundBox(x, z, bcx, 0, bhx, BEACH_HZ, 14),
+        -sdRoundBox(x, z, pcx, 0, phx, PIER.hw + 0.6, 0),
+        -sdRoundBox(x, z, hcx, 0, hhx, PIER.headHw + 0.6, 0),
+      ),
     });
   }
   mk(slabGeos, sidewalkMat, false, true);
@@ -714,9 +729,10 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   /* fringe ring skyline */
   {
     const IN = RING_IN + SETBACK, OUT = RING_OUT - 9;
-    const outside = (x: number, z: number) => sdRoundBox(x, z, 0, 0, RING_IN, RING_IN, RF) >= SETBACK + 0.5 && Math.abs(x) < OUT && Math.abs(z) < OUT;
+    // (the west fringe is the open beach: no towers west of the avenue sidewalk)
+    const outside = (x: number, z: number) => sdRoundBox(x, z, 0, 0, RING_IN, RING_IN, RF) >= SETBACK + 0.5 && Math.abs(x) < OUT && Math.abs(z) < OUT && x > -(RING_IN + 2);
     const strips: [number, number, number, number][] = [
-      [-OUT, OUT, -OUT, -IN], [-OUT, OUT, IN, OUT], [-OUT, -IN, -IN, IN], [IN, OUT, -IN, IN],
+      [-IN, OUT, -OUT, -IN], [-IN, OUT, IN, OUT], [IN, OUT, -IN, IN],
     ];
     for (const [xa, xb, za, zb] of strips) {
       const horizontal = xb - xa > zb - za;
@@ -767,6 +783,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   void SIGNS;
   void rpick;
 
+  /* ------------------------------------------------------------------ west beach, ocean and pier */
+  const beach = buildBeach(root, obstacles);
+
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
   const groundH = (x: number, z: number): number => {
@@ -779,6 +798,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       const outerEdge = sdRoundBox(x, z, 0, 0, RING_OUT, RING_OUT, 14);
       h = Math.max(h, Math.min(kerb(-sdRoundBox(x, z, 0, 0, RING_IN, RING_IN, RF)), kerb(outerEdge)));
     }
+    if (x < -BEACH_X0) return Math.max(pierH(x, z), sandH(x)); // open sand, shallows, wooden pier
     if (h >= CURB_H) return h;
     for (const o of islandH) {
       if (x < o.minx - RAMP_W || x > o.maxx + RAMP_W || z < o.minz - RAMP_W || z > o.maxz + RAMP_W) continue;
@@ -794,6 +814,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   return {
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
-    minimap: { blocks, islands, medians, parks, slips },
+    minimap: { blocks, islands, medians, parks, slips, beach: beach.map },
+    beach,
   };
 }

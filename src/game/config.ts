@@ -71,3 +71,29 @@ export function signalState(t: number): { ns: number; ew: number } {
   const ew = c >= 19 && c < 34 ? 0 : c >= 34 && c < 36.5 ? 1 : 2;
   return { ns, ew };
 }
+
+/* ------------------------------------------------------------------ west beach & ocean (the sunset edge of the map) */
+/** the west avenue sidewalk ends at x = -BEACH_X0 and steps straight onto open sand */
+export const BEACH_X0 = RING_IN + 6; // 419
+export const WATER_Y = -0.5; // ocean surface height
+const SLOPE_START = 560, SLOPE_LEN = 80, SLOPE_DEPTH = 1.3;
+/** height of the sand / sea floor as a function of x only (flat to x = -560, then a gentle slope into the sea) */
+export function sandH(x: number): number {
+  const d = -x;
+  if (d <= SLOPE_START) return 0;
+  const u = Math.min(1, (d - SLOPE_START) / SLOPE_LEN);
+  let h = -SLOPE_DEPTH * u * u * (3 - 2 * u);
+  if (d > SLOPE_START + SLOPE_LEN) h -= (d - SLOPE_START - SLOPE_LEN) * 0.012;
+  return Math.max(h, -3.2);
+}
+export const SHORE_X = -594; // where the sand meets the water (sandH = WATER_Y)
+export const BEACH_DRIVE_X = -608; // cars / people may wade this far into the shallows
+export const BEACH_HZ = RING_OUT - 4; // drivable beach spans z = -519 .. 519
+/** wooden pier: a ramp at x = PIER.ramp0 .. PIER.deck0, a deck out over the water, and a wide T-head at the end */
+export const PIER = { ramp0: -472, deck0: -480, end: -760, headEnd: -784, hw: 4.3, headHw: 8.6, y: 0.45 };
+export function pierH(x: number, z: number): number {
+  const az = Math.abs(z);
+  if (x > PIER.ramp0 || x < PIER.headEnd) return 0;
+  if (az > PIER.hw && !(x <= PIER.end && az <= PIER.headHw)) return 0;
+  return PIER.y * Math.min(1, Math.max(0, (PIER.ramp0 - x) / (PIER.ramp0 - PIER.deck0)));
+}

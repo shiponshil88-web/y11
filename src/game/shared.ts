@@ -9,6 +9,11 @@ export type MapPt = [number, number];
 export interface MapData {
   blocks: MapPt[][]; islands: MapPt[][]; medians: MapPt[][]; parks: boolean[]; slips: MapPt[][];
   ringIn: number; pitch: number; nodes: number;
+  /** west beach + ocean (map only) */
+  beach?: {
+    palms: MapPt[]; umbrellas: { x: number; z: number; c: string }[];
+    sandX0: number; shoreX: number; pier: { x0: number; x1: number; hw: number; headX0: number; headX1: number; headHw: number };
+  };
 }
 export interface MapCar { x: number; z: number; yaw: number; truck: boolean; slipping: boolean; alive: boolean }
 export const bridge = {

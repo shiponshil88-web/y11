@@ -23,11 +23,15 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
     const cv = ref.current!;
     const ctx = cv.getContext('2d')!;
     const map = bridge.map!;
+    const bm = map.beach;
     const R = map.ringIn;
     let w = 0, h = 0, dpr = 1, raf = 0;
-    const fit = () => Math.min(w, h) / (2 * (R + 70));
+    // the overview frames the city AND the west beach / ocean (x = -800 .. R + 70)
+    const WEST = 800, OV_X = (-WEST + (R + 70)) / 2;
+    const fit = () => Math.min(w / (WEST + R + 70), h / (2 * (R + 70)));
     const K_MIN = 0.75, K_MAX = 18;
 
+    view.current = { x: OV_X, z: 0, k: 1 };
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       w = window.innerWidth; h = window.innerHeight;
@@ -56,7 +60,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
 
     const clampView = () => {
       const v = view.current, lim = R + 120;
-      v.x = Math.max(-lim, Math.min(lim, v.x));
+      v.x = Math.max(-(WEST + 120), Math.min(lim, v.x));
       v.z = Math.max(-lim, Math.min(lim, v.z));
       v.k = Math.max(K_MIN, Math.min(K_MAX, v.k));
     };
@@ -72,7 +76,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
     api.current = {
       zoomBy: (f) => zoomAt(f, w / 2, h / 2),
       locate: () => { view.current = { x: bridge.player.x, z: bridge.player.z, k: 4 }; clampView(); },
-      overview: () => { view.current = { x: 0, z: 0, k: 1 }; },
+      overview: () => { view.current = { x: OV_X, z: 0, k: 1 }; },
     };
 
     // --- mouse: drag to pan, wheel to zoom
@@ -113,6 +117,23 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
 
       ctx.save();
       ctx.translate(w / 2, h / 2); ctx.scale(sc, sc); ctx.translate(-v.x, -v.z);
+      // west beach + ocean
+      if (bm) {
+        const sea = ctx.createLinearGradient(-WEST - 100, 0, bm.shoreX, 0);
+        sea.addColorStop(0, '#0a3560'); sea.addColorStop(0.7, '#0d6fa6'); sea.addColorStop(1, '#2bb6cf');
+        ctx.fillStyle = sea;
+        ctx.fillRect(-8000, -8000, 8000 + bm.shoreX, 16000);
+        ctx.fillStyle = '#e6ccb2';
+        ctx.fillRect(bm.shoreX, -700, bm.sandX0 - bm.shoreX, 1400);
+        ctx.fillStyle = 'rgba(120,90,50,.18)'; ctx.fillRect(bm.shoreX, -700, 34, 1400);
+        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(bm.shoreX - 3, -700, 5, 1400);
+        ctx.fillStyle = '#8b5e34';
+        ctx.fillRect(bm.pier.x1, -bm.pier.hw, bm.pier.x0 - bm.pier.x1, bm.pier.hw * 2);
+        ctx.fillRect(bm.pier.headX1, -bm.pier.headHw, bm.pier.headX0 - bm.pier.headX1, bm.pier.headHw * 2);
+        ctx.fillStyle = '#2f9e57';
+        for (const [x, z] of bm.palms) { ctx.beginPath(); ctx.arc(x, z, 4.2, 0, Math.PI * 2); ctx.fill(); }
+        for (const u of bm.umbrellas) { ctx.fillStyle = u.c; ctx.beginPath(); ctx.arc(u.x, u.z, 3.6, 0, Math.PI * 2); ctx.fill(); }
+      }
       // road network
       ctx.fillStyle = '#2a3552'; ctx.fill(pRoad);
       // avenue centre lines
@@ -154,6 +175,16 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           label(`${i + 1}${SUF[i] || 'TH'} ST`, 18, sy, 'rgba(165,243,252,.9)', 11, 'left');
           label(`${i + 1}${SUF[i] || 'TH'} ST`, w - 18, sy, 'rgba(165,243,252,.5)', 10, 'right');
         }
+      }
+
+      // beach / ocean / pier names
+      if (bm) {
+        const lx = toX((bm.sandX0 + bm.shoreX) / 2);
+        for (const zz of [-330, 0, 330]) label('WEST BEACH', lx, toY(zz === 0 ? -80 : zz), 'rgba(70,45,20,.85)', 12);
+        label('☀ SUNSET EDGE', lx, toY(-110), 'rgba(120,70,20,.8)', 9);
+        label('OCEAN', toX(-700), toY(-250), 'rgba(190,235,255,.9)', 16);
+        label('OCEAN', toX(-700), toY(250), 'rgba(190,235,255,.9)', 16);
+        label('SUNSET PIER', toX((bm.pier.x0 + bm.pier.x1) / 2), toY(-18), '#fff3d6', 10);
       }
 
       // traffic
@@ -246,7 +277,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · WEST BEACH &amp; OCEAN</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -268,6 +299,9 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-200" />TRUCK</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-400" />SLIP ROAD</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-700" />PARK</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#e6ccb2]" />WEST BEACH</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-600" />OCEAN</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
         </div>
         <div className="opacity-80">
           <span className="text-cyan-300">DRAG</span> PAN · <span className="text-cyan-300">SCROLL</span> ZOOM · <Kbd>M</Kbd> / <Kbd>ESC</Kbd> CLOSE · NORTH UP
@@ -366,14 +400,17 @@ export default function App() {
 
         {/* top-right: time + minimap */}
         <div className="absolute top-4 right-4 sm:top-6 sm:right-6 flex flex-col gap-2 items-end">
-          <div id="timeChip" className="chip glass px-4 py-2 w-[210px]" title="Press T to skip to the next phase">
+          <div id="timeChip" className="chip glass px-4 py-2 w-[230px]" title="1 real hour = 1 in-game day · press T to skip Morning → Afternoon → Sunset → Night">
             <div className="flex items-center justify-between text-xs">
               <span className="opacity-70">TIME <Kbd>T</Kbd></span>
-              <span id="timeLabel" className="font-black text-sm">☀ DAY</span>
+              <span className="flex items-center gap-2">
+                <span id="clockLabel" className="font-black text-sm tabular-nums text-white">09:00</span>
+                <span id="timeLabel" className="font-black text-sm">☀ DAY</span>
+              </span>
             </div>
             <div
               className="relative mt-2 h-1.5 rounded-full overflow-hidden"
-              style={{ background: 'linear-gradient(90deg,#38bdf8 0%,#38bdf8 18%,#f97316 40%,#311042 50%,#040814 62%,#040814 86%,#38bdf8 100%)' }}
+              style={{ background: 'linear-gradient(90deg,#040814 0%,#040814 18%,#38bdf8 29%,#38bdf8 66%,#f97316 74%,#311042 80%,#040814 85%,#040814 100%)' }}
             >
               <div id="timeMark" className="absolute top-[-2px] h-[10px] w-[3px] bg-white rounded shadow-[0_0_8px_#fff]" style={{ left: '0%' }} />
             </div>
@@ -447,7 +484,8 @@ export default function App() {
         <div id="startPrompt" className="mt-10 text-lg sm:text-xl font-black text-amber-300">GENERATING CITY…</div>
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
-          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · V reset to lane · T time of day<br />
+          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · V reset to lane · T time of day (1 real hour = 1 in-game day)<br />
+          Drive west to the open sunset beach &amp; pier · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
           Engine audio is synthesized live — turn your sound on.

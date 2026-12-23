@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
-import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState } from './config';
+import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER } from './config';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
 import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from './cars';
@@ -16,6 +16,7 @@ import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
 import { musicPlayer } from './music';
+import { moonTex } from './beach';
 
 const MAX_SPEED = 78;
 const REV_MAX = 14;
@@ -136,6 +137,12 @@ function boot(host: HTMLElement): () => void {
   sunSprite.frustumCulled = false;
   scene.add(sunSprite);
 
+  const moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  moonSprite.renderOrder = -1;
+  moonSprite.frustumCulled = false;
+  moonSprite.scale.set(110, 110, 1);
+  scene.add(moonSprite);
+
   /* ------------------------------------------------------------------ city */
   const city: City = buildCity(scene, renderer);
 
@@ -174,9 +181,15 @@ function boot(host: HTMLElement): () => void {
   };
   const COLOR_KEYS = ['top', 'hor', 'fog', 'sun', 'hemiSky', 'hemiGnd'] as const;
   const NUM_KEYS = ['sunI', 'hemiI', 'elev', 'neon', 'win', 'lamp', 'head', 'glow', 'star', 'sunGlow', 'fogFar', 'lane', 'tail'] as const;
-  const TL: [number, string][] = [[0, 'day'], [0.18, 'day'], [0.37, 'sunset'], [0.43, 'sunset'], [0.62, 'night'], [0.86, 'night'], [1, 'day']];
-  const ANCHORS = [0.08, 0.40, 0.72];
-  const CYCLE_SECONDS = 90;
+  // time.t = fraction of the 24 h clock (0 = 00:00). Sunrise 06:00, noon 12:00 (sun in the south), sunset 18:00 (due WEST), night ~20:00-05:00
+  const HOUR = 1 / 24;
+  const TL: [number, string][] = [
+    [0, 'night'], [4.5 * HOUR, 'night'], [7 * HOUR, 'day'], [16 * HOUR, 'day'], [17.7 * HOUR, 'sunset'], [18.4 * HOUR, 'sunset'], [20.2 * HOUR, 'night'], [1, 'night'],
+  ];
+  // T hotkey jumps: Morning -> Afternoon -> Sunset -> Night
+  const ANCHOR_DEF: [number, string][] = [[8, 'MORNING'], [14.5, 'AFTERNOON'], [18, 'SUNSET'], [22, 'NIGHT']];
+  const ANCHORS = ANCHOR_DEF.map(([h]) => h * HOUR);
+  const CYCLE_SECONDS = 3600; // 3,600 s of real time = one full 24 h in-game day
   const ENV: Key & { phase: string } = {
     top: new THREE.Color(), hor: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), hemiSky: new THREE.Color(), hemiGnd: new THREE.Color(),
     sunI: 0, hemiI: 0, elev: 0, neon: 0, win: 0, lamp: 0, head: 0, glow: 0, star: 0, sunGlow: 0, fogFar: 540, lane: 1, tail: 1, phase: 'day',
@@ -193,14 +206,22 @@ function boot(host: HTMLElement): () => void {
     const dom = u < 0.5 ? n0 : n1;
     ENV.phase = n0 === 'night' && n1 === 'day' && u > 0.1 && u < 0.9 ? 'dawn' : dom;
   }
-  const time = { t: 0.08, skipTo: null as number | null };
-  const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3();
+  const time = { t: 9 * HOUR, skipTo: null as number | null };
+  const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), sunLight = new THREE.Vector3();
+  // fixed moon over the ocean (west, ~22 deg up); it also acts as the night-time light direction
+  const moonDir = new THREE.Vector3(-0.9, 0.38, 0.22).normalize();
+  const fmtClock = (t: number) => {
+    const m = Math.floor(mod(t, 1) * 1440 + 1e-6) % 1440;
+    return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  };
   function cycleTimeOfDay() {
     const cur = time.skipTo !== null ? time.skipTo : time.t;
-    const next = ANCHORS.find((a) => a > mod(cur, 1) + 0.02);
+    const ai = ANCHORS.findIndex((a) => a > mod(cur, 1) + 0.01);
     const base = Math.floor(cur);
-    time.skipTo = next !== undefined ? base + next : base + 1 + ANCHORS[0];
+    time.skipTo = ai >= 0 ? base + ANCHORS[ai] : base + 1 + ANCHORS[0];
     if (time.skipTo <= time.t) time.skipTo += 1;
+    const [h, name] = ANCHOR_DEF[ai >= 0 ? ai : 0];
+    toast(`TIME → ${name} · ${String(h).padStart(2, '0')}:00`);
   }
 
   /* ------------------------------------------------------------------ toast / popups */
@@ -226,7 +247,10 @@ function boot(host: HTMLElement): () => void {
     score: 0, dist: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
     muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0,
     onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
+    hs: 0, vibT: 0, // high-speed vibration level (0 below 120 km/h, ramps smoothly to 1 at ~250 km/h) + vibration clock
   };
+  // per-frame vibration channels (-1..1): body heave / pitch / roll and camera x / y / roll / pitch / yaw
+  const VB = { y: 0, p: 0, r: 0, cx: 0, cy: 0, cr: 0, cp: 0, cw: 0 };
   // NPC pedestrians: 48 of them walk the sidewalks / zebra crossings around whoever you are controlling
   const peds = new Pedestrians(scene, city, 48, { x: START_X, z: START_Z });
   bridge.peds = peds.list;
@@ -389,10 +413,16 @@ function boot(host: HTMLElement): () => void {
     hemi.color.copy(ENV.hemiSky); hemi.groundColor.copy(ENV.hemiGnd); hemi.intensity = ENV.hemiI;
     sun.color.copy(ENV.sun); sun.intensity = ENV.sunI;
 
-    const az = new THREE.Vector2(-0.5, -0.87).normalize(), ce = Math.cos(ENV.elev), se = Math.sin(ENV.elev);
-    sunDir.set(az.x * ce, se, az.y * ce);
+    // physical sun arc: rises in the EAST (+x) at 06:00, crosses the south (+z) at noon, sets in the WEST (-x, over the ocean) at 18:00
+    const hr = mod(time.t, 1) * 24;
+    const th = (Math.PI * (hr - 6)) / 12;
+    ENV.elev = 1.05 * Math.sin((2 * Math.PI * (hr - 6)) / 24);
+    const ce = Math.cos(ENV.elev), se = Math.sin(ENV.elev);
+    sunDir.set(Math.cos(th) * ce, se, Math.sin(th) * ce);
     const le = Math.max(ENV.elev, 0.3), lc = Math.cos(le);
-    lightDir.set(az.x * lc, Math.sin(le), az.y * lc);
+    sunLight.set(Math.cos(th) * lc, Math.sin(le), Math.sin(th) * lc);
+    const moonW = 1 - clamp((ENV.elev + 0.12) / 0.2, 0, 1); // after dusk the directional light becomes moonlight
+    lightDir.copy(sunLight).lerp(moonDir, moonW).normalize();
 
     skyMat.uniforms.top.value.copy(ENV.top); skyMat.uniforms.hor.value.copy(ENV.hor);
     skyMat.uniforms.sunDir.value.copy(sunDir); skyMat.uniforms.sunCol.value.copy(ENV.sun); skyMat.uniforms.sunGlow.value = ENV.sunGlow;
@@ -403,6 +433,7 @@ function boot(host: HTMLElement): () => void {
     sunSprite.material.color.copy(ENV.sun);
     const ss = 280 + ENV.sunGlow * 200;
     sunSprite.scale.set(ss, ss, 1);
+    moonSprite.material.opacity = clamp(ENV.star * 1.1, 0, 1) * 0.95;
 
     // windows, neon, lamps
     const dayF = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
@@ -413,6 +444,10 @@ function boot(host: HTMLElement): () => void {
     });
     city.neonMats.forEach((m) => (m.emissiveIntensity = ENV.neon * 1.1 + 0.15));
     city.updateLed(nowMs / 1000, ENV.neon);
+    city.beach.update(nowMs / 1000, {
+      top: ENV.top, hor: ENV.hor, sunDir, sunCol: ENV.sun, sunGlow: ENV.sunGlow, sunVis: clamp((ENV.elev + 0.02) / 0.1, 0, 1),
+      moonDir, moonI: clamp(ENV.star, 0, 1), light: dayF * dayF * (3 - 2 * dayF), lamp: ENV.lamp,
+    });
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
     city.beaconMat.emissiveIntensity = (0.35 + ENV.neon * 0.6) * (0.55 + 0.45 * Math.sin(nowMs * 0.004));
@@ -564,6 +599,20 @@ function boot(host: HTMLElement): () => void {
       const sk = Math.abs(S.vl) > 3.2 && S.speed > 8 ? clamp((Math.abs(S.vl) - 3) / 8, 0, 1) : 0;
       S.skid += (sk - S.skid) * (1 - Math.exp(-dt * 10));
     }
+    // ---- high-speed suspension buzz: nothing under 120 km/h, smoothly building towards 240+ km/h
+    {
+      const kmh = play && !S.onFoot ? Math.abs(S.vf) * 3.6 : 0;
+      const u = clamp((kmh - 120) / 130, 0, 1);
+      const target = u * u * (3 - 2 * u) * (1 + clamp((kmh - 250) / 60, 0, 1) * 0.12);
+      S.hs += (target - S.hs) * (1 - Math.exp(-dt * 5));
+      if (S.hs < 0.002) S.hs = 0;
+      S.vibT += dt;
+      const T2 = Math.PI * 2 * S.vibT;
+      const ch = (a: number, b: number, c: number, ph: number) =>
+        0.5 * Math.sin(T2 * a + ph) + 0.3 * Math.sin(T2 * b + ph * 1.7 + 1.1) + 0.2 * Math.sin(T2 * c + ph * 2.3 + 2.2);
+      VB.y = ch(29, 47, 71, 0.3); VB.p = ch(31, 53, 79, 1.9); VB.r = ch(23, 41, 67, 3.1);
+      VB.cx = ch(27, 43, 73, 4.2); VB.cy = ch(33, 57, 83, 5.3); VB.cr = ch(21, 39, 61, 0.9); VB.cp = ch(37, 59, 89, 2.6); VB.cw = ch(25, 49, 77, 3.8);
+    }
     S.bumpCd = Math.max(0, S.bumpCd - dt);
     S.invuln = Math.max(0, S.invuln - dt);
     S.shake = Math.max(0, S.shake - dt * 1.6);
@@ -574,9 +623,10 @@ function boot(host: HTMLElement): () => void {
     const gTarget = (hF + hR) / 2, pTarget = Math.atan2(hF - hR, WHEEL_BASE);
     S.gy += (gTarget - S.gy) * (1 - Math.exp(-dt * 30));
     S.pitch += (pTarget - S.pitch) * (1 - Math.exp(-dt * 20));
-    player.position.set(S.x, S.gy, S.z);
+    // body micro-vibration (render-only: never feeds back into the physics)
+    player.position.set(S.x, S.gy + S.hs * 0.011 * VB.y, S.z);
     const roll = clamp(-S.vl * 0.012, -0.09, 0.09);
-    player.rotation.set(S.pitch, S.yaw, roll);
+    player.rotation.set(S.pitch + S.hs * 0.0042 * VB.p, S.yaw, roll + S.hs * 0.0058 * VB.r);
     player.visible = !(S.invuln > 0 && Math.floor(performance.now() / 70) % 2 === 0 && S.camMode !== 1 && S.camMode !== 2);
   }
 
@@ -604,7 +654,7 @@ function boot(host: HTMLElement): () => void {
     for (let w = 0; w < 2; w++) {
       const lx = REAR_X[w];
       const wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
-      if (driftAmt > 0.12 && city.groundH(wx, wz) < 0.02) { // only on the flat asphalt, never up on a kerb
+      if (driftAmt > 0.12 && Math.abs(city.groundH(wx, wz)) < 0.02) { // only on flat asphalt / sand, never up on a kerb or the pier
         skids.trail(w, wx, wz, driftAmt);
         smoke.emit(w, dt, wx, wz, S.vx, S.vz, driftAmt);
       } else skids.release(w);
@@ -684,7 +734,7 @@ function boot(host: HTMLElement): () => void {
       player.updateMatrixWorld(true);
       const sh = S.shake * 0.01; // only a crash jolts the view
       eyeW.copy(COCKPIT_EYE);
-      eyeW.x += rand(-sh, sh); eyeW.y += rand(-sh, sh);
+      eyeW.x += rand(-sh, sh) + S.hs * 0.004 * VB.cx; eyeW.y += rand(-sh, sh) + S.hs * 0.005 * VB.cy;
       player.localToWorld(eyeW);
       camera.position.copy(eyeW);
       if (!cockpitLook.ready) { // fixed rotation in car space: eye -> target
@@ -693,6 +743,9 @@ function boot(host: HTMLElement): () => void {
         cockpitLook.ready = true;
       }
       camera.quaternion.copy(player.quaternion).multiply(cockpitLook.q);
+      if (S.hs > 0) { // head / view micro-shake (tiny: dash gauges stay legible)
+        camera.rotateZ(S.hs * 0.0030 * VB.cr); camera.rotateX(S.hs * 0.0026 * VB.cp); camera.rotateY(S.hs * 0.0020 * VB.cw);
+      }
       targetFov = COCKPIT_FOV;
       near = 0.05;
     } else {
@@ -701,7 +754,8 @@ function boot(host: HTMLElement): () => void {
       const yawC = hood ? S.yaw : S.camYaw;
       const sn = Math.sin(yawC), cs = Math.cos(yawC);
       const o = camOff[S.camMode], l = lookOff[S.camMode];
-      const sh = S.shake * 0.35 + (S.speed / MAX_SPEED) * 0.025;
+      const sh = S.shake * 0.35; // (crash jolt only: the speed buzz is the dedicated >120 km/h vibration below)
+      const hk = S.hs * (hood ? 0.8 : S.camMode === 3 ? 0.55 : 1);
       // local (ox, oz) -> world: right = (cs, -sn), backward = (sn, cs)
       let px = S.x + cs * o.x + sn * o.z, pz = S.z - sn * o.x + cs * o.z;
       if (!hood) {
@@ -711,9 +765,12 @@ function boot(host: HTMLElement): () => void {
           pz = S.z + (-sn * o.x + cs * o.z) * t;
         }
       }
-      camera.position.set(px + rand(-sh, sh), o.y + S.gy + rand(-sh, sh) * 0.6, pz + rand(-sh, sh));
+      camera.position.set(
+        px + rand(-sh, sh) + cs * hk * 0.030 * VB.cx, o.y + S.gy + rand(-sh, sh) * 0.6 + hk * 0.040 * VB.cy, pz + rand(-sh, sh) - sn * hk * 0.030 * VB.cx,
+      );
       const dist = -l.z;
       camera.lookAt(S.x - sn * dist, l.y + S.gy, S.z - cs * dist);
+      if (hk > 0) { camera.rotateZ(hk * 0.0065 * VB.cr); camera.rotateX(hk * 0.0050 * VB.cp); camera.rotateY(hk * 0.0040 * VB.cw); }
       targetFov = (hood ? 72 : 60) + (S.speed / MAX_SPEED) * 16;
     }
     S.fov += (targetFov - S.fov) * (1 - Math.exp(-dt * (S.onFoot ? 9 : 4)));
@@ -730,28 +787,61 @@ function boot(host: HTMLElement): () => void {
     sky.position.copy(camera.position);
     stars.position.copy(camera.position);
     sunSprite.position.copy(camera.position).addScaledVector(sunDir, 1000);
+    moonSprite.position.copy(camera.position).addScaledVector(moonDir, 1000);
   }
 
   /* ------------------------------------------------------------------ HUD + minimap */
   const H = {
     score: $('score'), best: $('best'), dist: $('dist'), gear: $('gear'), speed: $('speed'), cam: $('camMode'),
-    timeLabel: $('timeLabel'), timeMark: $('timeMark'),
+    timeLabel: $('timeLabel'), timeMark: $('timeMark'), clock: $('clockLabel'),
     loc: $('locLabel'),
   };
   const PHASE_UI: Record<string, [string, string]> = {
-    day: ['☀ DAY', '#7dd3fc'], sunset: ['🌇 SUNSET', '#fb923c'], night: ['🌃 NIGHT', '#a78bfa'], dawn: ['🌅 DAWN', '#fcd34d'],
+    day: ['☀ DAY', '#7dd3fc'], morning: ['🌤 MORNING', '#7dd3fc'], afternoon: ['☀ AFTERNOON', '#fcd34d'], sunset: ['🌇 SUNSET', '#fb923c'], night: ['🌃 NIGHT', '#a78bfa'], dawn: ['🌅 DAWN', '#fcd34d'],
   };
 
   // minimap: static city map rendered once, then rotated around the player each frame
   const MM_SC = 0.8;
-  const mmSize = Math.ceil(2 * (RING_IN + 80) * MM_SC);
+  const MM_X0 = -900, MM_X1 = RING_IN + 80, MM_Z = 700; // world rectangle covered by the static map (city + west beach + ocean)
+  const mmW = Math.ceil((MM_X1 - MM_X0) * MM_SC), mmH = Math.ceil(2 * MM_Z * MM_SC);
   const mmBase = document.createElement('canvas');
-  mmBase.width = mmBase.height = mmSize;
+  mmBase.width = mmW; mmBase.height = mmH;
   {
     const g = mmBase.getContext('2d')!;
     g.fillStyle = '#0a1020';
-    g.fillRect(0, 0, mmSize, mmSize);
-    g.setTransform(MM_SC, 0, 0, MM_SC, mmSize / 2, mmSize / 2);
+    g.fillRect(0, 0, mmW, mmH);
+    g.setTransform(MM_SC, 0, 0, MM_SC, -MM_X0 * MM_SC, MM_Z * MM_SC);
+    // ---- west beach & ocean
+    {
+      const bm = city.minimap.beach;
+      const sea = g.createLinearGradient(MM_X0, 0, bm.shoreX, 0);
+      sea.addColorStop(0, '#0a3560'); sea.addColorStop(0.7, '#0d6fa6'); sea.addColorStop(1, '#2bb6cf');
+      g.fillStyle = sea;
+      g.fillRect(MM_X0, -MM_Z, bm.shoreX - MM_X0, MM_Z * 2);
+      g.fillStyle = '#e6ccb2';
+      g.fillRect(bm.shoreX, -MM_Z, bm.sandX0 - bm.shoreX, MM_Z * 2);
+      g.fillStyle = 'rgba(120,90,50,.18)'; // damp sand
+      g.fillRect(bm.shoreX, -MM_Z, 34, MM_Z * 2);
+      g.fillStyle = 'rgba(255,255,255,.9)'; // shoreline surf
+      g.fillRect(bm.shoreX - 3, -MM_Z, 5, MM_Z * 2);
+      g.fillStyle = '#8b5e34'; // pier
+      g.fillRect(bm.pier.x1, -bm.pier.hw, bm.pier.x0 - bm.pier.x1, bm.pier.hw * 2);
+      g.fillRect(bm.pier.headX1, -bm.pier.headHw, bm.pier.headX0 - bm.pier.headX1, bm.pier.headHw * 2);
+      g.fillStyle = '#2f9e57';
+      for (const [x, z] of bm.palms) { g.beginPath(); g.arc(x, z, 4.2, 0, Math.PI * 2); g.fill(); }
+      for (const u of bm.umbrellas) { g.fillStyle = u.c; g.beginPath(); g.arc(u.x, u.z, 3.6, 0, Math.PI * 2); g.fill(); }
+      g.save();
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold 22px Orbitron, sans-serif';
+      for (const [txt, x, col] of [['WEST BEACH', (bm.sandX0 + bm.shoreX) / 2, 'rgba(70,45,20,.8)'], ['OCEAN', -740, 'rgba(190,235,255,.85)']] as [string, number, string][]) {
+        g.save(); g.translate(x, -220); g.rotate(-Math.PI / 2); g.fillStyle = col; g.fillText(txt, 0, 0); g.restore();
+        g.save(); g.translate(x, 260); g.rotate(-Math.PI / 2); g.fillStyle = col; g.fillText(txt, 0, 0); g.restore();
+      }
+      g.font = 'bold 16px Orbitron, sans-serif';
+      g.fillStyle = '#fff3d6';
+      g.fillText('PIER', (bm.pier.x0 + bm.pier.x1) / 2, -16);
+      g.restore();
+    }
     // road area = everything inside the ring hole
     const hole = new Path2D();
     const R = RING_IN, rr2 = 38;
@@ -804,9 +894,8 @@ function boot(host: HTMLElement): () => void {
     mm.rotate(act.yaw);
     mm.scale(s, s);
     mm.translate(-act.x, -act.z);
-    const half = mmSize / (2 * MM_SC);
     mm.imageSmoothingQuality = 'high';
-    mm.drawImage(mmBase, -half, -half, half * 2, half * 2);
+    mm.drawImage(mmBase, MM_X0, -MM_Z, mmW / MM_SC, mmH / MM_SC);
     mm.restore();
 
     // traffic dots (screen-space)
@@ -901,14 +990,17 @@ function boot(host: HTMLElement): () => void {
       $('helpDrive').style.display = S.onFoot ? 'none' : '';
       $('helpFoot').style.display = S.onFoot ? '' : 'none';
     }
-    const [lab, col] = PHASE_UI[ENV.phase] || PHASE_UI.day;
+    const uiPhase = ENV.phase === 'day' ? (mod(time.t, 1) < 0.5 ? 'morning' : 'afternoon') : ENV.phase;
+    const [lab, col] = PHASE_UI[uiPhase] || PHASE_UI.day;
+    H.clock.textContent = fmtClock(time.t);
     H.timeLabel.textContent = lab;
     H.timeLabel.style.color = col;
     H.timeMark.style.left = mod(time.t, 1) * 100 + '%';
     const ci = clamp(Math.round(act.x / P) + CEN, 0, NODES - 1), rj = clamp(Math.round(act.z / P) + CEN, 0, NODES - 1);
     const dx = Math.abs(act.x - nodeX(ci)), dz = Math.abs(act.z - nodeZ(rj));
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
-    const where = dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
+    const where = act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
