@@ -14,6 +14,8 @@ import { bridge } from './shared';
 import { buildCockpit, COCKPIT_EYE } from './cockpit';
 import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
+import { SkidMarks, TireSmoke } from './effects';
+import { musicPlayer } from './music';
 
 const MAX_SPEED = 78;
 const REV_MAX = 14;
@@ -147,6 +149,9 @@ function boot(host: HTMLElement): () => void {
   player.add(cockpit.group);
   const roofMesh = player.getObjectByName('roof');
   const walker = new Walker(scene);
+  // drift effects: 300-quad ring buffer of skid marks + pooled tyre smoke
+  const skids = new SkidMarks(scene, 300);
+  const smoke = new TireSmoke(scene, 160);
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES };
   bridge.cars = traffic.cars;
   bridge.playing = false;
@@ -210,6 +215,9 @@ function boot(host: HTMLElement): () => void {
       el.style.transform = 'translate(-50%,-6px)';
     }, 1800);
   }
+  musicPlayer.onNotice = toast;
+  cleanups.push(() => { musicPlayer.onNotice = null; musicPlayer.detach(); });
+
   /* ------------------------------------------------------------------ game state */
   const START_X = nodeX(CEN) + LANE_O[1], START_Z = nodeZ(CEN) + 100;
   const S = {
@@ -294,6 +302,7 @@ function boot(host: HTMLElement): () => void {
     bridge.playing = true;
     resetRun();
     audio = initAudio(S.muted);
+    musicPlayer.connect(audio);
     startEl.style.opacity = '0';
     setTimeout(() => (startEl.style.display = 'none'), 650);
   }
@@ -316,7 +325,11 @@ function boot(host: HTMLElement): () => void {
         else S.camMode = (S.camMode + 1) % 4;
         break;
       case 'KeyF': pressF(); break;
-      case 'KeyN': setMuted(!S.muted); break;
+      case 'KeyU': musicPlayer.openPicker(); break; // import songs from the PC
+      case 'KeyP': musicPlayer.toggle(); break; // play / pause
+      case 'KeyN': // next track; with no music loaded (or Shift+N) it is the mute switch
+        if (e.shiftKey || !musicPlayer.hasTracks) setMuted(!S.muted); else musicPlayer.next();
+        break;
       case 'KeyV': if (S.mode === 'play' && !S.onFoot) snapToRoad(); break;
     }
     startGameMode();
@@ -577,6 +590,28 @@ function boot(host: HTMLElement): () => void {
     S.invuln = 1.4; S.shake = 1;
     sfx(audio, 'crash');
     saveBest();
+  }
+
+  /* ------------------------------------------------------------------ drift: skid marks + tyre smoke */
+  let driftAmt = 0;
+  const REAR_X = [-0.95, 0.95], REAR_Z = 1.4; // rear tyre contact patches in car space (the car faces -z)
+  function updateEffects(dt: number) {
+    const driving = S.mode === 'play' && !S.onFoot;
+    const handbrake = driving && !S.parking && !!keys.Space && S.speed > 5;
+    const slip = driving && Math.abs(S.vl) > 3.2 && S.speed > 10 ? clamp((Math.abs(S.vl) - 2.5) / 6, 0, 1) : 0;
+    driftAmt = Math.max(slip, handbrake ? clamp(S.speed / 22, 0.35, 1) : 0);
+    const sn = Math.sin(S.yaw), cs = Math.cos(S.yaw);
+    for (let w = 0; w < 2; w++) {
+      const lx = REAR_X[w];
+      const wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
+      if (driftAmt > 0.12 && city.groundH(wx, wz) < 0.02) { // only on the flat asphalt, never up on a kerb
+        skids.trail(w, wx, wz, driftAmt);
+        smoke.emit(w, dt, wx, wz, S.vx, S.vz, driftAmt);
+      } else skids.release(w);
+    }
+    smoke.setLight(clamp((ENV.elev + 0.1) / 0.5, 0, 1));
+    skids.update(dt);
+    smoke.update(dt);
   }
 
   /* ------------------------------------------------------------------ traffic hooks */
@@ -906,6 +941,7 @@ function boot(host: HTMLElement): () => void {
     cockpit.update(dt, {
       kmh, rpm: S.rpm, gear: g === -1 ? 'R' : g === 0 ? 'N' : String(g), steerN: S.steerN, glow: ENV.glow,
       phase: ENV.phase.toUpperCase(), loc: locText.split(' · ')[0], heading: act.yaw,
+      music: musicPlayer.syncView(), spectrum: (n, o) => musicPlayer.bars(n, o),
     });
   }
   function updatePrompt() {
@@ -939,6 +975,7 @@ function boot(host: HTMLElement): () => void {
     applyEnvironment();
     city.setSignals(signalState(S.sigT).ns, signalState(S.sigT).ew);
     updatePlayer(dt);
+    updateEffects(dt);
     updateWalker(dt);
     updatePeds(dt);
     updateTraffic(dt);
@@ -954,7 +991,7 @@ function boot(host: HTMLElement): () => void {
     if (info)
       updateAudio(audio, {
         throttle: S.throttle, gear: info.gear, kmh: info.kmh, playing: S.mode === 'play' && !S.onFoot,
-        speed: S.speed, maxSpeed: MAX_SPEED, skid: S.skid,
+        speed: S.speed, maxSpeed: MAX_SPEED, skid: Math.max(S.skid, driftAmt * 0.9),
       });
     renderer.shadowMap.needsUpdate = true;
     composer.render();
@@ -969,6 +1006,8 @@ function boot(host: HTMLElement): () => void {
     bridge.cars = [];
     cancelAnimationFrame(raf);
     cleanups.forEach((f) => f());
+    skids.dispose(); smoke.dispose();
+    musicPlayer.detach();
     audio?.ctx.close().catch(() => null);
     composer.dispose();
     renderer.dispose();

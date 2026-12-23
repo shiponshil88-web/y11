@@ -9,6 +9,8 @@ export interface AudioRig {
   eg: GainNode;
   wind: { g: GainNode; fl: BiquadFilterNode };
   skid: { g: GainNode; fl: BiquadFilterNode };
+  /** bus for the imported-music player (routes through `master`, so mute applies to it too) */
+  music: GainNode;
 }
 
 export function initAudio(muted: boolean): AudioRig | null {
@@ -36,7 +38,10 @@ export function initAudio(muted: boolean): AudioRig | null {
     return { g, fl };
   };
   const wind = mk('bandpass', 500, 0.6), skid = mk('bandpass', 1500, 4);
-  return { ctx, master, o1, o2, lp, eg, wind, skid };
+  const music = ctx.createGain();
+  music.gain.value = 0.9;
+  music.connect(master);
+  return { ctx, master, o1, o2, lp, eg, wind, skid, music };
 }
 
 export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump') {

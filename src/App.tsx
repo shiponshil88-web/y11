@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { startGame } from './game/engine';
 import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ } from './game/config';
+import { musicPlayer } from './game/music';
 
 const Kbd = ({ children }: { children: React.ReactNode }) => (
   <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
@@ -276,6 +277,40 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
   );
 }
 
+/* ------------------------------------------------------------------ car music player (HUD): import / play-pause / next */
+function MusicHud() {
+  const [, bump] = useState(0);
+  useEffect(() => musicPlayer.subscribe(() => bump((n) => n + 1)), []);
+  const v = musicPlayer.syncView();
+  const has = v.count > 0;
+  // never keep keyboard focus on these buttons: Space (handbrake) must not "click" them
+  const noFocus = (e: React.MouseEvent) => e.preventDefault();
+  const act = (fn: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => { fn(); e.currentTarget.blur(); };
+  const btn = 'pointer-events-auto cursor-pointer rounded border border-cyan-400/25 bg-cyan-400/5 px-2 py-1 text-[10px] font-bold text-cyan-200/90 transition-colors hover:border-cyan-300/80 hover:text-white';
+  return (
+    <div className="glass pointer-events-auto absolute bottom-5 right-4 flex max-w-[260px] flex-col gap-1.5 px-3 py-2 sm:bottom-6 sm:right-6" style={{ opacity: 0.9 }}>
+      <div className="flex items-center gap-2">
+        <button tabIndex={-1} onMouseDown={noFocus} onClick={act(() => musicPlayer.openPicker())} className={btn} title="Import songs from your PC (U)">
+          ♪ IMPORT MUSIC <Kbd>U</Kbd>
+        </button>
+        {has && (
+          <>
+            <button tabIndex={-1} onMouseDown={noFocus} onClick={act(() => musicPlayer.toggle())} className={btn} title="Play / pause (P)">{v.playing ? '❚❚' : '▶'}</button>
+            <button tabIndex={-1} onMouseDown={noFocus} onClick={act(() => musicPlayer.next())} className={btn} title="Next track (N)">⏭</button>
+          </>
+        )}
+      </div>
+      {has && (
+        <div className="flex items-center gap-2 text-[10px]">
+          <span className={'inline-block h-1.5 w-1.5 shrink-0 rounded-full ' + (v.playing ? 'bg-emerald-300 shadow-[0_0_8px_#6ee7b7]' : 'bg-amber-300')} />
+          <span className="truncate text-cyan-100/90" title={v.title}>{v.title}</span>
+          <span className="shrink-0 opacity-60">{v.index}/{v.count}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const host = useRef<HTMLDivElement>(null);
 
@@ -381,19 +416,23 @@ export default function App() {
           <div className="text-center"><div className="text-[10px] opacity-70">CAM</div><div id="camMode" className="text-sm font-bold text-cyan-300">CHASE</div></div>
         </div>
 
-        {/* bottom-right controls */}
+        <MusicHud />
+
+        {/* bottom-centre controls */}
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] sm:text-[11px] opacity-80 text-center leading-5 hidden lg:block">
           <div id="helpDrive">
             W/↑ THROTTLE &nbsp; S/↓ BRAKE · REVERSE<br />
             A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
             C CAMERA (CHASE · HOOD · COCKPIT · FAR) &nbsp; <span className="text-cyan-300">F EXIT CAR</span><br />
-            <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; V RESET TO LANE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span>
+            <span className="text-cyan-300">M MAP</span> &nbsp; V RESET TO LANE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
+            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE
           </div>
           <div id="helpFoot" style={{ display: 'none' }}>
             WASD/ARROWS WALK &nbsp; <span className="text-fuchsia-300">SHIFT SPRINT</span> &nbsp; SPACE JUMP<br />
             DRAG MOUSE / Q E ORBIT CAMERA &nbsp; C 1ST / 3RD PERSON<br />
             <span className="text-cyan-300">F ENTER CAR (WITHIN 3 M OF THE DRIVER DOOR)</span><br />
-            <span className="text-cyan-300">M MAP</span> &nbsp; N MUTE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span>
+            <span className="text-cyan-300">M MAP</span> &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
+            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE
           </div>
         </div>
       </div>
@@ -408,7 +447,8 @@ export default function App() {
         <div id="startPrompt" className="mt-10 text-lg sm:text-xl font-black text-amber-300">GENERATING CITY…</div>
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
-          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · N mute · V reset to lane · T time of day<br />
+          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · V reset to lane · T time of day<br />
+          U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
           Engine audio is synthesized live — turn your sound on.
         </div>
