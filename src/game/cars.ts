@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glowTex, beamTexture } from './shared';
+import { buildPlayerCar } from './playerCar';
 
 const WHEEL_R = 0.36;
 export const wheelGeo = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.28, 14);
@@ -108,10 +109,8 @@ export function buildTruck(bodyMat: THREE.Material, tail: THREE.Material) {
 
 export function buildPlayer() {
   const player = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({ color: 0xc0134f, roughness: 0.28, metalness: 0.5 });
-  player.add(buildSedan(body, playerTailMat, false));
-  player.add(box(1.8, 0.07, 0.5, body, 0, 1.2, 1.95));
-  player.add(box(0.08, 0.3, 0.1, body, -0.6, 1.05, 1.95), box(0.08, 0.3, 0.1, body, 0.6, 1.05, 1.95));
+  // true-to-scale 4-door sports sedan (see playerCar.ts); it brings its own wheels, glass and contact shadow
+  player.add(buildPlayerCar({ head: headMat, tail: playerTailMat, shadow: contactShadowMat }));
   const ug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6.0), underMats[0]);
   ug.rotation.x = -Math.PI / 2;
   ug.position.y = 0.09;

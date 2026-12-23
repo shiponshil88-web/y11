@@ -11,7 +11,7 @@ import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from
 import { Traffic, type AICar } from './traffic';
 import { initAudio, sfx, updateAudio, type AudioRig } from './audio';
 import { bridge } from './shared';
-import { buildCockpit, COCKPIT_EYE } from './cockpit';
+import { buildCockpit, COCKPIT_EYE, COCKPIT_TARGET, COCKPIT_FOV } from './cockpit';
 import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
@@ -650,7 +650,7 @@ function boot(host: HTMLElement): () => void {
     sun.position.copy(sun.target.position).addScaledVector(lightDir, 520);
   }
 
-  const camOff = [new THREE.Vector3(0, 3.4, 8.5), new THREE.Vector3(0, 1.32, -0.9), new THREE.Vector3(0, 1.32, -0.9), new THREE.Vector3(0, 7, 16)];
+  const camOff = [new THREE.Vector3(0, 3.4, 8.5), new THREE.Vector3(0, 1.12, -1.15), new THREE.Vector3(0, 1.08, 0.08), new THREE.Vector3(0, 7, 16)];
   const lookOff = [new THREE.Vector3(0, 1.2, -14), new THREE.Vector3(0, 1.0, -40), new THREE.Vector3(0, 1.0, -40), new THREE.Vector3(0, 0.5, -22)];
   const camBlocked = (x: number, z: number) => {
     for (const ob of obstacles) {
@@ -663,7 +663,8 @@ function boot(host: HTMLElement): () => void {
   // smooth hand-over between camera rigs (chase <-> hood <-> cockpit <-> on foot)
   const camPrev = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), key: '' };
   const trans = { t: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
-  const eyeW = new THREE.Vector3(), qLook = new THREE.Quaternion(), eLook = new THREE.Euler(), qTmp = new THREE.Quaternion(), pTmp = new THREE.Vector3();
+  const cockpitLook = { q: new THREE.Quaternion(), ready: false }, lookM = new THREE.Matrix4(), UP_Y = new THREE.Vector3(0, 1, 0);
+  const eyeW = new THREE.Vector3(), qTmp = new THREE.Quaternion(), pTmp = new THREE.Vector3();
   function updateCamera(dt: number) {
     const cockpitOn = !S.onFoot && S.camMode === 2;
     cockpit.group.visible = cockpitOn;
@@ -678,20 +679,22 @@ function boot(host: HTMLElement): () => void {
       targetFov = walker.placeCamera(camera, dt, walkEnv);
       S.camYaw = walker.camYaw;
     } else if (cockpitOn) {
-      // driver's eyes: front-left seat, looking straight down the bonnet through the raked windshield
+      // locked to the driver's eyes (-0.36, 1.08, 0.08), looking down the road at (-0.36, 1.02, -10), FOV 68
       S.camYaw += wrapAngle(S.yaw - S.camYaw) * (1 - Math.exp(-dt * 30));
       player.updateMatrixWorld(true);
-      const sh = S.shake * 0.012 + (S.speed / MAX_SPEED) * 0.002;
+      const sh = S.shake * 0.01; // only a crash jolts the view
       eyeW.copy(COCKPIT_EYE);
-      eyeW.x += clamp(-S.vl * 0.004, -0.05, 0.05) + rand(-sh, sh); // head sways against cornering
-      eyeW.y += rand(-sh, sh);
+      eyeW.x += rand(-sh, sh); eyeW.y += rand(-sh, sh);
       player.localToWorld(eyeW);
       camera.position.copy(eyeW);
-      eLook.set(-0.015 + rand(-sh, sh), -S.steerN * 0.05 * clamp(S.speed / 18, 0, 1), 0, 'YXZ'); // glance into the turn
-      qLook.setFromEuler(eLook);
-      camera.quaternion.copy(player.quaternion).multiply(qLook);
-      targetFov = 76 + (S.speed / MAX_SPEED) * 10;
-      near = 0.12;
+      if (!cockpitLook.ready) { // fixed rotation in car space: eye -> target
+        lookM.lookAt(COCKPIT_EYE, COCKPIT_TARGET, UP_Y);
+        cockpitLook.q.setFromRotationMatrix(lookM);
+        cockpitLook.ready = true;
+      }
+      camera.quaternion.copy(player.quaternion).multiply(cockpitLook.q);
+      targetFov = COCKPIT_FOV;
+      near = 0.05;
     } else {
       const hood = S.camMode === 1;
       S.camYaw += wrapAngle(S.yaw - S.camYaw) * (1 - Math.exp(-dt * (hood ? 30 : 3.6)));
