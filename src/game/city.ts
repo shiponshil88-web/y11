@@ -3,10 +3,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   P, NODES, NBLK, W, MED_HW, LANE_O, RF, SLIP_W, CURB_H, RAMP_W, SETBACK, RING_IN, RING_OUT, MEDIAN_PIECES,
   nodeX, nodeZ, nodeOK, DIRV, approachForCorner, slipExists,
-  BEACH_X0, BEACH_DRIVE_X, BEACH_HZ, PIER, sandH, pierH, MALL, DEALER,
+  BEACH_X0, BEACH_DRIVE_X, BEACH_HZ, PIER, sandH, pierH, MALL, DEALER, GAS, VD,
 } from './config';
 import { buildMall, type Mall } from './mall';
 import { buildDealership, type Dealership } from './dealership';
+import { buildVillas, type Villas } from './villas';
+import { buildGasStation, type Gas } from './gasStation';
 import { buildBeach, type Beach } from './beach';
 import { buildCave, type Cave } from './cave';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
@@ -17,7 +19,7 @@ import {
   FACADE_VARIANTS, FACADE_TILE_H, FACADE_TILE_W, makeFacadeMaterial, makeSignMaterials, SIGNS, sidewalkTex,
   helipadTex, makeSkyEnv, asphaltTex, ASPHALT_TILE,
 } from './textures';
-import { glowTex, type MallMapData, type DealerMapData } from './shared';
+import { glowTex, type MallMapData, type DealerMapData, type VillaMapData, type GasMapData } from './shared';
 import { makeLedSet, WRAP_TILE_W, WRAP_H, type LedKind } from './billboards';
 
 export interface Obstacle {
@@ -42,11 +44,15 @@ export interface City {
   setSignals: (ns: number, ew: number) => void;
   /** animates the LED billboards / wrap-around screens (t = seconds, neon = current night-glow level) */
   updateLed: (t: number, neon: number) => void;
-  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][]; beach: Beach['map']; mall: MallMapData; dealer: DealerMapData };
+  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][]; beach: Beach['map']; mall: MallMapData; dealer: DealerMapData; villas: VillaMapData; gas: GasMapData };
   /** Edenfall Galleria luxury mall (day / night animation + map data) */
   mall: Mall;
   /** APEX MOTORS luxury car dealership (showroom, turntables, owner NPC, delivery bay) */
   dealer: Dealership;
+  /** PALM GROVE VILLAS: the 25-villa luxury neighbourhood north of the city (ownership markers, driveway / gate zones) */
+  villas: Villas;
+  /** EDENFALL FUEL gas station (pump bays) */
+  gas: Gas;
   /** west beach + ocean (animated water, sunset / moon reflections) */
   beach: Beach;
   /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
@@ -140,6 +146,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       minx: -1e9, maxx: 1e9, minz: -1e9, maxz: 1e9,
       sd: (x, z) => Math.max(
         -sdRoundBox(x, z, 0, 0, EDGE, EDGE, 14),
+        -sdRoundBox(x, z, 0, (VD.zN + 1 - 510) / 2, VD.x1 - 1, (-510 - (VD.zN + 1)) / 2, 4), // the walled villa district north of the ring
         -sdRoundBox(x, z, bcx, 0, bhx, BEACH_HZ, 14),
         -sdRoundBox(x, z, pcx, 0, phx, PIER.hw + 0.6, 0),
         -sdRoundBox(x, z, hcx, 0, hhx, PIER.headHw + 0.6, 0),
@@ -705,6 +712,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   };
 
   /* core blocks */
+  const gasLots: [number, number, number, number][] = [];
   for (let bi = 0; bi < NBLK; bi++)
     for (let bj = 0; bj < NBLK; bj++) {
       const cx = nodeX(bi) + P / 2, cz = nodeZ(bj) + P / 2;
@@ -729,6 +737,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
         for (let b = 0; b < nr; b++) {
           const ch = (wr[b] / sr) * hz * 2;
           const lcx = x0 + cw / 2, lcz = z0 + ch / 2;
+          // EDENFALL FUEL: every lot touching the station footprint is generated as usual (random sequence untouched) and then cleared
+          const gasLot = bi === GAS.bi && bj === GAS.bj && x0 < GAS.rect.x1 && x0 + cw > GAS.rect.x0 && z0 < GAS.rect.z1 && z0 + ch > GAS.rect.z0;
+          const undoGas = gasLot ? ghostSnap() : null;
           let w = cw - rr(rng, 5, 11), d = ch - rr(rng, 5, 11);
           let ok = false;
           for (let t = 0; t < 8 && !ok; t++) {
@@ -743,6 +754,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
             else makeBuilding(lcx, lcz, bw0, bd0, heightAt(lcx, lcz));
           }
           else for (let k = 0; k < 5; k++) { const tx = lcx + rr(rng, -cw / 3, cw / 3), tz = lcz + rr(rng, -ch / 3, ch / 3); if (inside(tx, tz)) tree(tx, tz, 1); }
+          if (undoGas) { undoGas(); gasLots.push([x0, z0, x0 + cw, z0 + ch]); }
           z0 += ch;
         }
         x0 += cw;
@@ -755,6 +767,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   /* APEX MOTORS: the luxury car dealership on block (1,1) */
   const dealer = buildDealership(root, obstacles, skyEnv);
+
+  /* EDENFALL FUEL: the gas station on the cleared lot(s) of block (3,2) */
+  const gas = buildGasStation(root, obstacles, skyEnv, gasLots);
 
   /* fringe ring skyline */
   {
@@ -779,7 +794,13 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
           ok = [[1, 1], [1, -1], [-1, 1], [-1, -1]].every(([sx, sz]) => outside(lcx + (sx * w) / 2, lcz + (sz * d) / 2));
           if (!ok) { w *= 0.9; d *= 0.9; }
         }
-        if (ok && w > 14 && d > 14) makeBuilding(lcx, lcz, Math.min(w, 80), Math.min(d, 80), heightAt(lcx, lcz) * 0.85);
+        if (ok && w > 14 && d > 14) {
+          // the tower that would stand on the VILLA PARKWAY (north end of Ave C) is generated and then removed: the road passes through the skyline
+          const clearsParkway = lcz < -IN && Math.abs(lcx) < Math.min(w, 80) / 2 + VD.hw + 8;
+          const undo = clearsParkway ? ghostSnap() : null;
+          makeBuilding(lcx, lcz, Math.min(w, 80), Math.min(d, 80), heightAt(lcx, lcz) * 0.85);
+          undo?.();
+        }
       }
     }
   }
@@ -814,6 +835,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   void rpick;
 
   /* ------------------------------------------------------------------ west beach, ocean and pier */
+  /* PALM GROVE VILLAS: the walled 25-villa neighbourhood north of the fringe ring, reached by the VILLA PARKWAY */
+  const villas = buildVillas(root, obstacles, skyEnv, roadMat);
+
   const cave = buildCave(root, obstacles);
   const beach = buildBeach(root, obstacles, cave);
 
@@ -847,7 +871,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   return {
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
-    minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map },
-    beach, mall, dealer, cave,
+    minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
+    beach, mall, dealer, cave, villas, gas,
   };
 }

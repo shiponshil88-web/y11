@@ -126,7 +126,7 @@ const M4 = (x: number, y: number, z: number, yaw = 0, sx = 1, sy = sx, sz = sx) 
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(sx, sy, sz));
 
 /* ------------------------------------------------------------------ palm tree (template geometries, instanced) */
-function palmTemplates() {
+export function palmTemplates() {
   const H = 8.2, LEAN = 1.7;
   const centre = (t: number): [number, number] => [LEAN * t * t, H * t];
   // trunk: a gently curved, ringed column

@@ -4,9 +4,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
-import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer } from './config';
+import { P, RING_IN, RING_OUT, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer, GAS, VD, VILLAS, VILLA_PRICE, inGasStation, inVillaDistrict, type VillaDef } from './config';
 import { drawMallPlot, drawBag } from './mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './dealerMapDraw';
+import { drawVillaDistrict, drawGasPlot, drawPumpGlyph, drawHouseGlyph, drawVillaDot } from './villaMapDraw';
+import { villaStore, villaTag } from './villaStore';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
 import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat, contactShadowMat } from './cars';
@@ -267,6 +269,7 @@ function boot(host: HTMLElement): () => void {
     score: 0, dist: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
     muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0,
     onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
+    fuel: 100, fuelWarn: 0, // fuel tank 0..100 % (drains while driving; EDENFALL FUEL refills it) + low-fuel warning level already shown
     hs: 0, vibT: 0, // high-speed vibration level (0 below 120 km/h, ramps smoothly to 1 at ~250 km/h) + vibration clock
   };
   // per-frame vibration channels (-1..1): body heave / pitch / roll and camera x / y / roll / pitch / yaw
@@ -277,11 +280,14 @@ function boot(host: HTMLElement): () => void {
   // active entity (car while driving, character on foot): what the camera, minimaps, sun and traffic follow
   const act = { x: START_X, z: START_Z, yaw: 0 };
   const keys: Record<string, boolean> = {};
+  // live refuelling at EDENFALL FUEL: 20 CC buys a full tank over a 10 s progress bar
+  const refuel = { on: false, t: 0, from: 100 };
 
   function resetRun() {
     Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, invuln: 0, driftPts: 0 });
     S.camYaw = 0;
     S.onFoot = false; S.parking = false; walker.despawn(); cave.reset();
+    S.fuel = 100; S.fuelWarn = 0; refuel.on = false;
     traffic.reset(S);
   }
   /* V: put the car back on the nearest right-hand lane, pointing along the avenue */
@@ -324,6 +330,7 @@ function boot(host: HTMLElement): () => void {
   }
   function pressF() {
     if (S.mode !== 'play') return;
+    if (refuel.on) { toast('REFUELING… PLEASE WAIT'); return; }
     if (S.onFoot) {
       if (doorDist() < 3.0) enterCar();
       else toast('GET WITHIN 3 M OF THE DRIVER DOOR');
@@ -378,7 +385,7 @@ function boot(host: HTMLElement): () => void {
         if (S.mode === 'play') toast(S.onFoot ? cave.toggleEquip() : "GET OUT OF THE CAR (F) AND WALK INTO BONNIE'S PUH ON THE WEST BEACH");
         break;
       case 'KeyR': swingPick(); break;
-      case 'KeyE': if (S.mode === 'play' && S.onFoot && dealerZone) openDealer(); break; // Apex Motors desk / display cars
+      case 'KeyE': if (S.mode === 'play') pressE(); break; // Apex Motors desk / villa purchase / refuel at EDENFALL FUEL
     }
     startGameMode();
   });
@@ -475,6 +482,8 @@ function boot(host: HTMLElement): () => void {
     });
     city.mall.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, hor: ENV.hor });
     city.dealer.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, px: act.x, pz: act.z });
+    city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
+    city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
     cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
@@ -542,8 +551,9 @@ function boot(host: HTMLElement): () => void {
   }
 
   function physicsStep(dt: number, play: boolean) {
-    const ctl = !S.onFoot && !S.parking; // while parking / parked the driver's inputs are ignored
-    const up = ctl && (keys.KeyW || keys.ArrowUp), down = ctl && (keys.KeyS || keys.ArrowDown);
+    const ctl = !S.onFoot && !S.parking && !refuel.on; // while parking / parked / refuelling the driver's inputs are ignored
+    const engineOn = S.fuel > 0; // an empty tank: no throttle, no reverse (brakes still work)
+    const up = ctl && engineOn && (keys.KeyW || keys.ArrowUp), down = ctl && (keys.KeyS || keys.ArrowDown);
     const left = ctl && (keys.KeyA || keys.ArrowLeft), right = ctl && (keys.KeyD || keys.ArrowRight);
     const hb = ctl && !!keys.Space && play;
     let sy = Math.sin(S.yaw), cy = Math.cos(S.yaw);
@@ -556,7 +566,7 @@ function boot(host: HTMLElement): () => void {
         else { throttle = 1; vf += (spec.accel * (1 - Math.max(vf, 0) / (spec.maxSpeed * 1.04)) + 3) * dt; }
       } else if (down && !up) {
         if (vf > 0.6) vf = Math.max(0, vf - spec.brake * dt); // S while rolling = brake
-        else { throttle = 0.4; vf -= 11 * dt; } // S when stopped = reverse
+        else if (engineOn) { throttle = 0.4; vf -= 11 * dt; } // S when stopped = reverse
       } else {
         const drag = (3 + Math.abs(vf) * 0.02) * dt;
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), drag);
@@ -841,6 +851,8 @@ function boot(host: HTMLElement): () => void {
     timeLabel: $('timeLabel'), timeMark: $('timeMark'), clock: $('clockLabel'),
     loc: $('locLabel'),
     cc: $('ccBal'), mine: $('mineHint'), deal: $('dealPrompt'),
+    act: $('actPrompt'), fuel: $('fuelHud'), fuelBar: $('fuelBar'), fuelPct: $('fuelPct'),
+    refBox: $('refuelBox'), refBar: $('refuelBar'), refTxt: $('refuelTxt'),
   };
   const PHASE_UI: Record<string, [string, string]> = {
     day: ['☀ DAY', '#7dd3fc'], morning: ['🌤 MORNING', '#7dd3fc'], afternoon: ['☀ AFTERNOON', '#fcd34d'], sunset: ['🌇 SUNSET', '#fb923c'], night: ['🌃 NIGHT', '#a78bfa'], dawn: ['🌅 DAWN', '#fcd34d'],
@@ -869,28 +881,28 @@ function boot(host: HTMLElement): () => void {
 
   // minimap: static city map rendered once, then rotated around the player each frame
   const MM_SC = 0.8;
-  const MM_X0 = -900, MM_X1 = RING_IN + 80, MM_Z = 700; // world rectangle covered by the static map (city + west beach + ocean)
-  const mmW = Math.ceil((MM_X1 - MM_X0) * MM_SC), mmH = Math.ceil(2 * MM_Z * MM_SC);
+  const MM_X0 = -900, MM_X1 = RING_IN + 80, MM_ZN = VD.zN - 30, MM_ZS = 700; // world rectangle covered by the static map (villa district in the north .. city + west beach + ocean)
+  const mmW = Math.ceil((MM_X1 - MM_X0) * MM_SC), mmH = Math.ceil((MM_ZS - MM_ZN) * MM_SC);
   const mmBase = document.createElement('canvas');
   mmBase.width = mmW; mmBase.height = mmH;
   {
     const g = mmBase.getContext('2d')!;
     g.fillStyle = '#0a1020';
     g.fillRect(0, 0, mmW, mmH);
-    g.setTransform(MM_SC, 0, 0, MM_SC, -MM_X0 * MM_SC, MM_Z * MM_SC);
+    g.setTransform(MM_SC, 0, 0, MM_SC, -MM_X0 * MM_SC, -MM_ZN * MM_SC);
     // ---- west beach & ocean
     {
       const bm = city.minimap.beach;
       const sea = g.createLinearGradient(MM_X0, 0, bm.shoreX, 0);
       sea.addColorStop(0, '#0a3560'); sea.addColorStop(0.7, '#0d6fa6'); sea.addColorStop(1, '#2bb6cf');
       g.fillStyle = sea;
-      g.fillRect(MM_X0, -MM_Z, bm.shoreX - MM_X0, MM_Z * 2);
+      g.fillRect(MM_X0, MM_ZN, bm.shoreX - MM_X0, MM_ZS - MM_ZN);
       g.fillStyle = '#e6ccb2';
-      g.fillRect(bm.shoreX, -MM_Z, bm.sandX0 - bm.shoreX, MM_Z * 2);
+      g.fillRect(bm.shoreX, -700, bm.sandX0 - bm.shoreX, 1400);
       g.fillStyle = 'rgba(120,90,50,.18)'; // damp sand
-      g.fillRect(bm.shoreX, -MM_Z, 34, MM_Z * 2);
+      g.fillRect(bm.shoreX, -700, 34, 1400);
       g.fillStyle = 'rgba(255,255,255,.9)'; // shoreline surf
-      g.fillRect(bm.shoreX - 3, -MM_Z, 5, MM_Z * 2);
+      g.fillRect(bm.shoreX - 3, -700, 5, 1400);
       g.fillStyle = '#8b5e34'; // pier
       g.fillRect(bm.pier.x1, -bm.pier.hw, bm.pier.x0 - bm.pier.x1, bm.pier.hw * 2);
       g.fillRect(bm.pier.headX1, -bm.pier.headHw, bm.pier.headX0 - bm.pier.headX1, bm.pier.headHw * 2);
@@ -952,6 +964,9 @@ function boot(host: HTMLElement): () => void {
     drawMallPlot(g, city.minimap.mall, 1 / MM_SC);
     // APEX MOTORS dealership (showroom, turntables, delivery bay)
     drawDealerPlot(g, city.minimap.dealer, 1 / MM_SC);
+    // EDENFALL FUEL (forecourt, canopy, pump bays) + the PALM GROVE VILLAS district roads, lots and the VILLA PARKWAY
+    drawGasPlot(g, city.minimap.gas, 1 / MM_SC);
+    drawVillaDistrict(g, city.minimap.villas, 1 / MM_SC);
   }
   const mmCanvas = $('minimap') as HTMLCanvasElement;
   const MM = 184;
@@ -975,7 +990,7 @@ function boot(host: HTMLElement): () => void {
     mm.scale(s, s);
     mm.translate(-act.x, -act.z);
     mm.imageSmoothingQuality = 'high';
-    mm.drawImage(mmBase, MM_X0, -MM_Z, mmW / MM_SC, mmH / MM_SC);
+    mm.drawImage(mmBase, MM_X0, MM_ZN, mmW / MM_SC, mmH / MM_SC);
     mm.restore();
 
     // traffic dots (screen-space)
@@ -1020,10 +1035,11 @@ function boot(host: HTMLElement): () => void {
       mm.restore();
     }
     // map pins: upright icon + label when the place is on the radar, otherwise a pin parked on the rim that points the way
-    const pinAt = (wx: number, wz: number, label: string, edge: string, fill: string, text: string, glyph: (x: number, y: number, sz: number) => void) => {
+    const pinAt = (wx: number, wz: number, label: string, edge: string, fill: string, text: string, glyph: (x: number, y: number, sz: number) => void, rimOnly = false) => {
       const dx = wx - act.x, dz = wz - act.z;
       let lx = s * (dx * cy - dz * sy), ly = s * (dx * sy + dz * cy);
       const d = Math.hypot(lx, ly), lim = Rpx - 13 * DPR;
+      if (rimOnly && d < lim - 22 * DPR) return;
       mm.save();
       mm.shadowBlur = 0; mm.textAlign = 'center'; mm.textBaseline = 'middle';
       if (d < lim - 22 * DPR) {
@@ -1045,6 +1061,15 @@ function boot(host: HTMLElement): () => void {
     pinAt(city.minimap.dealer.pin.x, city.minimap.dealer.zF + 8, 'APEX MOTORS', '#ff7a1a', 'rgba(24,10,4,.92)', '#ffc08a', (x, y, sz) => drawCarGlyph(mm, x, y, sz));
     // BONNIE'S PUH beach crystal cave, exact mouth coordinates (x -480, z 462)
     pinAt(cave.map.x, cave.map.z, "BONNIE'S PUH", '#ff6ec8', 'rgba(40,6,30,.92)', '#ffb3e1', (x, y, sz) => drawCrystalGlyph(mm, x, y, sz));
+    // EDENFALL FUEL gas station + the villa district (rim pin when far away) + all 25 villa markers (teal = available, gold = owned)
+    pinAt(city.minimap.gas.pin.x, city.minimap.gas.pin.z, 'EDENFALL FUEL', '#10b981', 'rgba(4,28,20,.92)', '#a7f3d0', (x, y, sz) => drawPumpGlyph(mm, x, y, sz));
+    pinAt(0, (VD.zN + VD.zS) / 2, 'VILLA DISTRICT', '#2dd4bf', 'rgba(4,26,28,.92)', '#99f6e4', (x, y, sz) => drawHouseGlyph(mm, x, y, sz, '#2dd4bf'), true);
+    for (const v of city.minimap.villas.villas) {
+      const dx = v.x - act.x, dz = v.z - act.z;
+      const sx = Rpx + s * (dx * cy - dz * sy), sy2 = Rpx + s * (dx * sy + dz * cy);
+      if (Math.hypot(sx - Rpx, sy2 - Rpx) > Rpx - 8 * DPR) continue;
+      drawVillaDot(mm, sx, sy2, 5 * DPR, villaStore.owns(v.id), Math.hypot(dx, dz) < 85 ? '#' + String(v.id).padStart(2, '0') : undefined, 6.2 * DPR);
+    }
     if (S.onFoot) {
       // pedestrians (tiny dots) + where the car is parked
       mm.shadowBlur = 0;
@@ -1097,7 +1122,7 @@ function boot(host: HTMLElement): () => void {
   }
 
   let hudT = 0;
-  let gaugeShown = true, locText = '—', promptOn = false;
+  let gaugeShown = true, locText = '—', promptOn = false, fuelShown = false, refShown = false;
   const promptEl = $('enterPrompt');
   const COLS = 'ABCDEFG';
   function updateHUD(dt: number) {
@@ -1120,6 +1145,25 @@ function boot(host: HTMLElement): () => void {
         H.mine.style.boxShadow = h.tone === 'mine' ? '0 0 22px rgba(255,47,160,.55)' : '0 0 14px rgba(255,47,160,.2)';
       } else H.mine.style.opacity = '0';
     }
+    {
+      // fuel gauge: only while driving; refuelling progress bar
+      const fuelOn = S.mode === 'play' && !S.onFoot;
+      if (fuelOn !== fuelShown) { fuelShown = fuelOn; H.fuel.style.display = fuelOn ? '' : 'none'; }
+      if (fuelOn) {
+        const f = clamp(S.fuel, 0, 100), low = f < 15;
+        H.fuelBar.style.width = f.toFixed(1) + '%';
+        H.fuelBar.style.background = low ? 'linear-gradient(90deg,#f43f5e,#fb7185)' : f < 35 ? 'linear-gradient(90deg,#f59e0b,#fcd34d)' : 'linear-gradient(90deg,#10b981,#6ee7b7)';
+        H.fuelPct.textContent = (refuel.on ? '⛽ ' : '') + Math.round(f) + '%';
+        H.fuelPct.style.color = low ? '#fda4af' : '';
+        H.fuel.style.borderColor = low && Math.floor(performance.now() / 380) % 2 ? 'rgba(244,63,94,.95)' : '';
+      }
+      const rOn = refuel.on;
+      if (rOn !== refShown) { refShown = rOn; H.refBox.style.opacity = rOn ? '1' : '0'; H.refBox.style.transform = rOn ? 'translate(-50%,0)' : 'translate(-50%,8px)'; }
+      if (rOn) {
+        H.refBar.style.width = clamp((refuel.t / GAS.seconds) * 100, 0, 100).toFixed(1) + '%';
+        H.refTxt.textContent = `Refueling... ${Math.max(0, Math.ceil(GAS.seconds - refuel.t))}s`;
+      }
+    }
     H.gear.textContent = S.onFoot ? 'P' : gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear);
     H.speed.textContent = String(kmh);
     H.cam.textContent = S.onFoot ? (walker.fpv ? 'FOOT 1ST' : 'FOOT 3RD') : CAM_NAMES[S.camMode];
@@ -1134,7 +1178,7 @@ function boot(host: HTMLElement): () => void {
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
     const cz = cave.zone(act.x, act.z);
-    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : inGasStation(act.x, act.z) ? GAS.name : inVillaDistrict(act.x, act.z) ? VD.name : (Math.abs(act.x) < 16 && act.z < -RING_IN && act.z > -RING_OUT) ? 'VILLA PARKWAY' : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
@@ -1144,7 +1188,7 @@ function boot(host: HTMLElement): () => void {
   function updateWalker(dt: number) {
     if (S.onFoot) {
       if (keys.KeyQ) walker.look(2.0 * dt, 0);
-      if (keys.KeyE && !dealerZone) walker.look(-2.0 * dt, 0);
+      if (keys.KeyE && !dealerZone && !villaZone) walker.look(-2.0 * dt, 0);
       walker.update(dt, {
         f: !!(keys.KeyW || keys.ArrowUp), b: !!(keys.KeyS || keys.ArrowDown), l: !!(keys.KeyA || keys.ArrowLeft), r: !!(keys.KeyD || keys.ArrowRight),
         sprint: !!(keys.ShiftLeft || keys.ShiftRight), jump: !!keys.Space,
@@ -1204,7 +1248,8 @@ function boot(host: HTMLElement): () => void {
     setRide(cid);
     const b = DEALER.bay;
     // hand the keys over: the car appears in the delivery bay, nose towards the avenue, and the driver is already inside
-    Object.assign(S, { x: b.x, z: b.z, yaw: b.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0 });
+    Object.assign(S, { x: b.x, z: b.z, yaw: b.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0, fuel: 100, fuelWarn: 0 });
+    refuel.on = false;
     S.gy = city.groundH(b.x, b.z); S.pitch = 0;
     S.camYaw = S.yaw;
     walker.despawn();
@@ -1215,8 +1260,99 @@ function boot(host: HTMLElement): () => void {
     return true;
   }
   bridge.ui.equip = equipCar;
-  cleanups.push(() => { bridge.ui.equip = null; bridge.ui.openDealer = null; });
+  cleanups.push(() => { bridge.ui.equip = null; bridge.ui.openDealer = null; bridge.ui.spawnVilla = null; });
+  /* ---- PALM GROVE VILLAS (E at a driveway / front gate), EDENFALL FUEL (E in a pump bay), spawn at an owned villa */
+  let villaZone: VillaDef | null = null, gasBay = -1, actKey = '';
+  function pressE() {
+    if (refuel.on) return;
+    if (S.onFoot && dealerZone) { openDealer(); return; }
+    if (villaZone) {
+      for (const k in keys) keys[k] = false;
+      bridge.ui.openVilla?.(villaZone.id);
+      return;
+    }
+    if (!S.onFoot && gasBay >= 0) startRefuel();
+  }
+  function startRefuel() {
+    if (S.speed > 1.2) { toast('STOP THE CAR IN THE PUMP BAY TO REFUEL'); return; }
+    if (S.fuel >= 99.5) { toast('TANK ALREADY FULL'); return; }
+    if (!economy.spend(GAS.price, 'fuel')) { sfx(audio, 'clink'); toast(`NOT ENOUGH CC · A FULL TANK COSTS ${GAS.price} CC`); return; }
+    refuel.on = true; refuel.t = 0; refuel.from = S.fuel;
+    S.parking = false;
+    sfx(audio, 'coin');
+    toast(`−${GAS.price} CC · REFUELING… ${GAS.seconds}s`);
+  }
+  /** fuel drains with speed + throttle; refuelling fills the tank linearly over GAS.seconds */
+  function updateFuel(dt: number) {
+    if (S.mode !== 'play') return;
+    if (refuel.on) {
+      refuel.t += dt;
+      const u = clamp(refuel.t / GAS.seconds, 0, 1);
+      S.fuel = lerp(refuel.from, 100, u);
+      S.vx = S.vz = 0;
+      if (u >= 1) { refuel.on = false; S.fuel = 100; S.fuelWarn = 0; sfx(audio, 'coin'); toast('TANK FULL · 100% · DRIVE SAFE'); }
+      return;
+    }
+    if (S.onFoot) return;
+    const rate = (S.speed > 0.5 ? 0.014 : 0.004) + S.throttle * 0.05 + (S.speed / spec.maxSpeed) * 0.1; // % per second
+    S.fuel = Math.max(0, S.fuel - rate * dt);
+    if (S.fuel > 30) S.fuelWarn = 0;
+    else if (S.fuel <= 0 && S.fuelWarn < 2) { S.fuelWarn = 2; toast('OUT OF FUEL · WALK OR COAST TO EDENFALL FUEL (SEE MAP)'); }
+    else if (S.fuel <= 20 && S.fuelWarn < 1) { S.fuelWarn = 1; toast('LOW FUEL · EDENFALL FUEL IS ON THE MAP'); }
+  }
+  /** M map -> "spawn at owned villa": the car appears on the villa's driveway pad, nose to the street */
+  function spawnAtVilla(id: number): boolean {
+    const d = VILLAS[id - 1];
+    if (S.mode !== 'play' || !d || !villaStore.owns(id)) return false;
+    const p = d.spawn;
+    refuel.on = false;
+    Object.assign(S, { x: p.x, z: p.z, yaw: p.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0 });
+    S.gy = city.groundH(p.x, p.z); S.pitch = 0;
+    S.camYaw = S.yaw;
+    walker.despawn();
+    S.onFoot = false;
+    dealerZone = null; villaZone = null; actKey = '';
+    sfx(audio, 'coin');
+    toast(`WELCOME HOME · ${villaTag(id)} · PALM GROVE VILLAS`);
+    return true;
+  }
+  bridge.ui.spawnVilla = spawnAtVilla;
+  function updateActPrompt() {
+    villaZone = S.mode === 'play' ? city.villas.zoneAt(act.x, act.z, S.onFoot) : null;
+    gasBay = S.mode === 'play' && !S.onFoot ? city.gas.bayAt(S.x, S.z) : -1;
+    const nearGas = S.mode === 'play' && !S.onFoot && inGasStation(S.x, S.z);
+    let key = '', html = '', edge = 'rgba(45,212,191,.6)', glow = 'rgba(45,212,191,.35)';
+    const E = '<b style="color:#fbbf24">[E]</b>';
+    if (villaZone) {
+      const owned = villaStore.owns(villaZone.id);
+      key = `v${villaZone.id}${owned ? 'o' : ''}`;
+      html = owned
+        ? `${villaTag(villaZone.id)} · <b style="color:#fbbf24">OWNED</b> · Press ${E} for details`
+        : `Press ${E} · Buy ${villaTag(villaZone.id)} · <b style="color:#ff7ac8">${VILLA_PRICE} CC</b>`;
+      if (owned) { edge = 'rgba(251,191,36,.6)'; glow = 'rgba(251,191,36,.3)'; }
+    } else if (refuel.on) {
+      key = '';
+    } else if (gasBay >= 0) {
+      const full = S.fuel >= 99.5, still = S.speed < 1.2;
+      key = full ? 'gfull' : still ? 'gok' : 'gmove';
+      html = full ? 'EDENFALL FUEL · <b style="color:#6ee7b7">TANK FULL</b>'
+        : still ? `Press ${E} · Refuel · <b style="color:#ff7ac8">20 CC</b> — FULL TANK`
+        : 'EDENFALL FUEL · <b style="color:#fcd34d">STOP</b> IN THE BAY TO REFUEL';
+      edge = 'rgba(52,211,153,.7)'; glow = 'rgba(16,185,129,.38)';
+    } else if (nearGas) {
+      key = 'gnear';
+      html = 'EDENFALL FUEL · pull into a <b style="color:#6ee7b7">PUMP BAY</b> · 20 CC — FULL TANK';
+      edge = 'rgba(52,211,153,.5)'; glow = 'rgba(16,185,129,.25)';
+    }
+    if (key !== actKey) {
+      actKey = key;
+      if (key) { H.act.innerHTML = '<span>' + html + '</span>'; H.act.style.borderColor = edge; H.act.style.boxShadow = `0 0 22px ${glow}`; }
+      H.act.style.opacity = key ? '1' : '0';
+      H.act.style.transform = key ? 'translate(-50%,0)' : 'translate(-50%,8px)';
+    }
+  }
   function updatePrompt() {
+    updateActPrompt();
     // dealership interaction zone (only while walking)
     dealerZone = S.mode === 'play' && S.onFoot ? city.dealer.zoneAt(walker.x, walker.z) : null;
     const dk = dealerZone ? (dealerZone.kind === 'desk' ? 'desk' : dealerZone.car) : '';
@@ -1261,6 +1397,7 @@ function boot(host: HTMLElement): () => void {
     applyCaveLight();
     city.setSignals(signalState(S.sigT).ns, signalState(S.sigT).ew);
     updatePlayer(dt);
+    updateFuel(dt);
     updateEffects(dt);
     updateWalker(dt);
     updatePeds(dt);

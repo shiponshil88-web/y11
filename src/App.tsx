@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { startGame } from './game/engine';
 import { bridge } from './game/shared';
-import { NODES, nodeX, nodeZ } from './game/config';
+import { NODES, nodeX, nodeZ, VILLAS, VD, GAS, VILLA_PRICE } from './game/config';
 import { musicPlayer } from './game/music';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
+import { drawVillaDistrict, drawGasPlot, drawHouseGlyph, drawPumpGlyph, villaColor } from './game/villaMapDraw';
+import { villaStore, villaTag } from './game/villaStore';
 import DealerOverlay from './ui/DealerOverlay';
+import VillaOverlay from './ui/VillaOverlay';
 
 const Kbd = ({ children }: { children: React.ReactNode }) => (
   <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
@@ -20,7 +23,12 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
   const zoomLabel = useRef<HTMLSpanElement>(null);
   // view = world point at the screen centre + zoom multiplier relative to "whole city fits the screen"
   const view = useRef({ x: 0, z: 0, k: 1 });
-  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {} });
+  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {}, goTo: (_x: number, _z: number, _k: number) => {}, district: () => {} });
+  // villa selection (click a marker) + ownership refresh
+  const [sel, setSel] = useState<number | null>(null);
+  const selRef = useRef<number | null>(null);
+  const [, bump] = useState(0);
+  useEffect(() => villaStore.subscribe(() => bump((n) => n + 1)), []);
 
   useEffect(() => {
     const cv = ref.current!;
@@ -64,7 +72,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
     const clampView = () => {
       const v = view.current, lim = R + 120;
       v.x = Math.max(-(WEST + 120), Math.min(lim, v.x));
-      v.z = Math.max(-lim, Math.min(lim, v.z));
+      v.z = Math.max(-(-VD.zN + 120), Math.min(lim, v.z)); // the villa district lies north of the ring
       v.k = Math.max(K_MIN, Math.min(K_MAX, v.k));
     };
     const zoomAt = (factor: number, mx: number, my: number) => {
@@ -80,11 +88,27 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       zoomBy: (f) => zoomAt(f, w / 2, h / 2),
       locate: () => { view.current = { x: bridge.player.x, z: bridge.player.z, k: 4 }; clampView(); },
       overview: () => { view.current = { x: OV_X, z: 0, k: 1 }; },
+      goTo: (x, z, k) => { view.current = { x, z, k }; clampView(); },
+      district: () => { // frame the whole walled villa district
+        const k = Math.min(w / (VD.x1 - VD.x0 + 80), h / (VD.zS - VD.zN + 120)) / fit();
+        view.current = { x: 0, z: (VD.zN + VD.zS) / 2, k }; clampView();
+      },
     };
 
     // --- mouse: drag to pan, wheel to zoom
-    let drag: { id: number; x: number; y: number } | null = null;
-    const down = (e: PointerEvent) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; };
+    let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+    const toScr = (x: number, z: number): [number, number] => { const s = fit() * view.current.k; return [w / 2 + (x - view.current.x) * s, h / 2 + (z - view.current.z) * s]; };
+    const pickVilla = (mx: number, my: number) => {
+      if (!map.villas) return;
+      const sc0 = fit() * view.current.k, pr = Math.max(6.5, Math.min(13, 2.2 * sc0 + 5));
+      let best = -1, bd = pr * 1.6;
+      for (const vl of map.villas.villas) {
+        const [px0, py0] = toScr(vl.x, vl.z), d = Math.hypot(mx - px0, my - (py0 - pr * 1.3));
+        if (d < bd) { bd = d; best = vl.id; }
+      }
+      if (best > 0) { selRef.current = best; setSel(best); }
+    };
+    const down = (e: PointerEvent) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; };
     const move = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
       const s = fit() * view.current.k;
@@ -93,7 +117,12 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       drag.x = e.clientX; drag.y = e.clientY;
       clampView();
     };
-    const up = (e: PointerEvent) => { if (drag && drag.id === e.pointerId) { drag = null; cv.style.cursor = 'grab'; } };
+    const up = (e: PointerEvent) => {
+      if (drag && drag.id === e.pointerId) {
+        if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) pickVilla(e.clientX, e.clientY);
+        drag = null; cv.style.cursor = 'grab';
+      }
+    };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       zoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX, e.clientY);
@@ -109,6 +138,14 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       ctx.textAlign = align; ctx.textBaseline = 'middle';
       ctx.fillStyle = color;
       ctx.fillText(t, x, y);
+    };
+
+    const haloT = (t: string, x: number, y: number, col: string, size: number) => {
+      ctx.save();
+      ctx.lineJoin = 'round'; ctx.font = `800 ${size}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(3, size * 0.3); ctx.strokeStyle = 'rgba(6,10,22,.95)'; ctx.strokeText(t, x, y);
+      ctx.fillStyle = col; ctx.fillText(t, x, y);
+      ctx.restore();
     };
 
     const draw = (now: number) => {
@@ -165,6 +202,9 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       // Edenfall Galleria luxury mall plot
       if (map.mall) drawMallPlot(ctx, map.mall, px);
       if (map.dealer) drawDealerPlot(ctx, map.dealer, px);
+      // EDENFALL FUEL forecourt + the PALM GROVE VILLAS district roads / lots / parkway
+      if (map.gas) drawGasPlot(ctx, map.gas, px);
+      if (map.villas) drawVillaDistrict(ctx, map.villas, px);
       ctx.restore();
 
       const toX = (x: number) => w / 2 + (x - v.x) * sc;
@@ -291,6 +331,55 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.restore();
       }
 
+      // EDENFALL FUEL pin
+      if (map.gas) {
+        const gp = map.gas.pin, gx = toX(gp.x), gy = toY(map.gas.canopy[3] + 1);
+        const pulse = 0.5 + 0.5 * Math.sin(now / 430);
+        const pr = Math.max(8, Math.min(15, 2.8 * sc + 6));
+        ctx.save();
+        ctx.shadowColor = '#10b981'; ctx.shadowBlur = 12;
+        ctx.fillStyle = 'rgba(4,28,20,.92)'; ctx.strokeStyle = `rgba(52,211,153,${0.7 + 0.3 * pulse})`; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(gx, gy - pr * 1.9, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath(); ctx.moveTo(gx - pr * 0.55, gy - pr * 1.55); ctx.lineTo(gx + pr * 0.55, gy - pr * 1.55); ctx.lineTo(gx, gy - pr * 0.2); ctx.closePath(); ctx.fill();
+        drawPumpGlyph(ctx, gx, gy - pr * 1.9, pr * 0.58);
+        ctx.restore();
+        const fs4 = Math.max(9, Math.min(15, 2.4 * sc + 5));
+        haloT(GAS.name, gx, gy + 12, '#a7f3d0', fs4);
+        if (v.k >= 2) haloT('20 CC — FULL TANK · 10 SEC', gx, gy + 12 + fs4 * 1.15, '#fde68a', Math.max(8, fs4 * 0.6));
+      }
+
+      // PALM GROVE VILLAS: district banner + the 25 colour-coded villa markers
+      if (map.villas) {
+        const vm = map.villas, sc1 = sc;
+        const fsV = Math.max(10, Math.min(20, 1.6 * sc1 + 6));
+        haloT(VD.name, toX(0), toY(VD.zS - 22), '#99f6e4', fsV);
+        if (v.k >= 1.2) haloT(`25 LUXURY VILLAS · ${VILLA_PRICE} CC EACH`, toX(0), toY(VD.zS - 22) + fsV * 1.2, '#fde68a', Math.max(8, fsV * 0.55));
+        if (v.k >= 2.2) { haloT('VILLA PARKWAY', toX(0), toY(-470), '#c7d2fe', Math.max(8, fsV * 0.6)); haloT('ROUNDABOUT', toX(0), toY(VD.round.z), '#c7d2fe', Math.max(7, fsV * 0.5)); }
+        const pr = Math.max(6.5, Math.min(13, 2.2 * sc1 + 5));
+        for (const vl of vm.villas) {
+          const x = toX(vl.x), y = toY(vl.z);
+          if (x < -30 || x > w + 30 || y < -30 || y > h + 40) continue;
+          const owned = villaStore.owns(vl.id), col = villaColor(owned), isSel = selRef.current === vl.id;
+          ctx.save();
+          ctx.shadowColor = col; ctx.shadowBlur = isSel ? 18 : 8;
+          ctx.fillStyle = 'rgba(6,12,24,.94)'; ctx.strokeStyle = col; ctx.lineWidth = isSel ? 3.4 : 2;
+          ctx.beginPath(); ctx.arc(x, y - pr * 1.3, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.moveTo(x - pr * 0.4, y - pr * 0.45); ctx.lineTo(x + pr * 0.4, y - pr * 0.45); ctx.lineTo(x, y); ctx.closePath(); ctx.fill();
+          drawHouseGlyph(ctx, x, y - pr * 1.3, pr * 0.6, col);
+          ctx.restore();
+          if (sc1 > 0.5 || isSel) {
+            const tag = '#' + String(vl.id).padStart(2, '0');
+            haloT(tag, x, y + 8, col, Math.max(8, Math.min(12, 1.2 * sc1 + 6)));
+            if (sc1 > 1.5) haloT(owned ? 'OWNED' : `${VILLA_PRICE} CC`, x, y + 8 + Math.max(8, Math.min(12, 1.2 * sc1 + 6)) * 1.15, owned ? '#fde68a' : '#cbd5e1', Math.max(7, Math.min(10, 1 * sc1 + 5)));
+          }
+        }
+        if (toY(VD.zS) < 40) haloT('▲ NORTH · PALM GROVE VILLAS — use the VILLA DISTRICT button', w / 2, 118, '#99f6e4', 11);
+      }
+
       // traffic
       for (const c of bridge.cars) {
         if (!c.alive) continue;
@@ -381,7 +470,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS · PALM GROVE VILLAS · EDENFALL FUEL</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -389,9 +478,60 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <button className={btn} onClick={() => api.current.zoomBy(1.5)} title="Zoom in">+</button>
           <button className={btn} onClick={() => api.current.locate()} title="Centre on yourself">⌖ FIND ME</button>
           <button className={btn} onClick={() => api.current.overview()} title="Show the whole city">FULL CITY</button>
+          <button className={btn + ' !text-teal-200'} onClick={() => api.current.district()} title="Show the 25-villa district (north of the city)">⌂ VILLA DISTRICT</button>
+          <button className={btn + ' !text-emerald-300'} onClick={() => api.current.goTo(GAS.canopy.x0 + 21, 34, 5)} title="Zoom to the EDENFALL FUEL gas station">⛽ FUEL</button>
           <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
         </div>
       </div>
+
+      {/* PALM GROVE VILLAS panel: ownership, selected villa, teleport / spawn at an owned villa */}
+      {(() => {
+        const owned = villaStore.owned;
+        const target = sel !== null && villaStore.owns(sel) ? sel : owned[0] ?? null;
+        const nb = 'pointer-events-auto cursor-pointer rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors';
+        const spawn = () => { if (target !== null && bridge.ui.spawnVilla?.(target)) onClose(); };
+        const focusVilla = (id: number) => { selRef.current = id; setSel(id); const m = VILLAS[id - 1].marker; api.current.goTo(m.x, m.z + 6 * VILLAS[id - 1].dir, 4.5); };
+        return (
+          <div className="pointer-events-none absolute left-4 top-[104px] w-[262px] sm:left-6" style={{ textShadow: 'none' }}>
+            <div className="glass pointer-events-auto flex flex-col gap-2 p-3" style={{ borderColor: 'rgba(45,212,191,.35)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black tracking-widest text-teal-300">PALM GROVE VILLAS</span>
+                <span className="text-[10px] font-bold text-amber-300">{owned.length} / {VILLAS.length} OWNED</span>
+              </div>
+              {sel !== null && (
+                <div className="rounded-lg border p-2 text-[10px]" style={{ borderColor: villaStore.owns(sel) ? 'rgba(251,191,36,.5)' : 'rgba(45,212,191,.4)', background: 'rgba(8,16,30,.6)' }}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-black text-white">{villaTag(sel)}</span>
+                    <span className="font-black" style={{ color: villaStore.owns(sel) ? '#fbbf24' : '#2dd4bf' }}>{villaStore.owns(sel) ? 'OWNED' : `${VILLA_PRICE} CC · AVAILABLE`}</span>
+                  </div>
+                  <div className="mt-1 normal-case opacity-75">{villaStore.owns(sel) ? 'Your villa · teleport here with the button below.' : 'Drive onto its driveway (or walk to its front gate) and press E to buy.'}</div>
+                </div>
+              )}
+              <button
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={spawn}
+                disabled={target === null}
+                className="w-full rounded-lg py-2 text-[11px] font-black transition-transform enabled:cursor-pointer enabled:text-black enabled:hover:scale-[1.02] disabled:cursor-not-allowed disabled:border disabled:border-white/15 disabled:text-white/40"
+                style={target !== null ? { background: 'linear-gradient(90deg,#fbbf24,#2dd4bf)' } : { background: 'rgba(255,255,255,.04)' }}
+              >
+                {target !== null ? `⌂ TELEPORT / SPAWN AT VILLA #${String(target).padStart(2, '0')}` : '🔒 TELEPORT / SPAWN AT OWNED VILLA'}
+              </button>
+              {target === null && <div className="text-[9px] normal-case opacity-60">Buy a villa (400 CC) to unlock teleport. Click any villa marker on the map for details.</div>}
+              {owned.length > 0 && (
+                <div className="flex max-h-[88px] flex-wrap gap-1 overflow-y-auto">
+                  {owned.map((id) => (
+                    <button key={id} tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => focusVilla(id)}
+                      className={nb} style={{ borderColor: id === target ? '#fbbf24' : 'rgba(251,191,36,.35)', color: '#fde68a', background: id === target ? 'rgba(251,191,36,.15)' : 'transparent' }}>
+                      #{String(id).padStart(2, '0')}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* footer */}
       <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex flex-col items-center gap-2 text-[10px] sm:bottom-6 sm:text-[11px]">
@@ -409,6 +549,10 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH · BEACH CRYSTAL CAVE</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />APEX MOTORS DEALERSHIP</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-400" />VILLA · AVAILABLE (400 CC)</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-400" />VILLA · OWNED</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#2f3b5e]" />VILLA DISTRICT ROADS</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-400" />⛽ EDENFALL FUEL</span>
         </div>
         <div className="opacity-80">
           <span className="text-cyan-300">DRAG</span> PAN · <span className="text-cyan-300">SCROLL</span> ZOOM · <Kbd>M</Kbd> / <Kbd>ESC</Kbd> CLOSE · NORTH UP
@@ -466,6 +610,15 @@ export default function App() {
     setDealerOpen(v);
     if (!v) (document.activeElement as HTMLElement | null)?.blur?.();
   }, []);
+  // PALM GROVE VILLAS purchase modal (opened with E on a driveway / at a front gate)
+  const [villaOpen, setVillaOpen] = useState<number | null>(null);
+  const villaOpenRef = useRef<number | null>(null);
+  const setVilla = useCallback((id: number | null) => {
+    villaOpenRef.current = id;
+    bridge.paused = id !== null; // freezes the simulation while the deed is on the desk
+    setVillaOpen(id);
+    if (id === null) (document.activeElement as HTMLElement | null)?.blur?.();
+  }, []);
   const setMap = useCallback((v: boolean) => {
     mapOpenRef.current = v;
     bridge.paused = v; // freezes the simulation while the map is up
@@ -478,13 +631,18 @@ export default function App() {
   }, []);
   useEffect(() => {
     bridge.ui.openDealer = () => { if (bridge.playing && !mapOpenRef.current) setDealer(true); };
-    return () => { bridge.ui.openDealer = null; };
-  }, [setDealer]);
+    bridge.ui.openVilla = (id) => { if (bridge.playing && !mapOpenRef.current && !dealerOpenRef.current) setVilla(id); };
+    return () => { bridge.ui.openDealer = null; bridge.ui.openVilla = null; };
+  }, [setDealer, setVilla]);
 
   // M toggles the full-screen map, Esc closes it
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (villaOpenRef.current !== null) { // villa deed: Esc / E closes it (Enter buys, handled by the overlay)
+        if (e.code === 'Escape' || e.code === 'KeyE') setVilla(null);
+        return;
+      }
       if (dealerOpenRef.current) { // showroom UI: Esc / E closes it, everything else is ignored
         if (e.code === 'Escape' || e.code === 'KeyE') setDealer(false);
         return;
@@ -499,7 +657,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       bridge.paused = false;
     };
-  }, [setMap, setDealer]);
+  }, [setMap, setDealer, setVilla]);
 
   return (
     <>
@@ -577,6 +735,26 @@ export default function App() {
           style={{ opacity: 0, transform: 'translate(-50%,8px)', transition: 'opacity .25s, transform .25s', borderColor: 'rgba(255,140,50,.6)', boxShadow: '0 0 22px rgba(255,122,26,.35)' }}
         />
 
+        {/* PALM GROVE VILLAS / EDENFALL FUEL interaction prompt (driveway, front gate, pump bay) */}
+        <div
+          id="actPrompt"
+          className="glass absolute left-1/2 bottom-[27%] flex items-center gap-3 px-5 py-2.5 text-sm sm:text-base text-white"
+          style={{ opacity: 0, transform: 'translate(-50%,8px)', transition: 'opacity .25s, transform .25s', borderColor: 'rgba(45,212,191,.6)', boxShadow: '0 0 22px rgba(45,212,191,.35)' }}
+        />
+
+        {/* live refuelling progress bar (10 s) */}
+        <div
+          id="refuelBox"
+          className="glass absolute left-1/2 bottom-[34%] flex w-[min(340px,86vw)] flex-col gap-2 px-5 py-3 text-white"
+          style={{ opacity: 0, transform: 'translate(-50%,8px)', transition: 'opacity .25s, transform .25s', borderColor: 'rgba(52,211,153,.7)', boxShadow: '0 0 26px rgba(16,185,129,.4)' }}
+        >
+          <div className="flex items-center justify-between text-[10px] tracking-widest text-emerald-300"><span>⛽ EDENFALL FUEL</span><span>20 CC · FULL TANK</span></div>
+          <div id="refuelTxt" className="text-center text-base font-black sm:text-lg">Refueling... 10s</div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-white/10">
+            <div id="refuelBar" className="h-full rounded-full" style={{ width: '0%', background: 'linear-gradient(90deg,#10b981,#6ee7b7)', boxShadow: '0 0 12px #34d399' }} />
+          </div>
+        </div>
+
         {/* pickaxe / mining hint (Bonnie's Puh) + big floating +10 CC */}
         <div
           id="mineHint"
@@ -589,10 +767,20 @@ export default function App() {
         <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
 
         {/* bottom-left gauge */}
-        <div id="gauge" className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 glass px-5 py-3 flex items-end gap-5">
-          <div className="text-center"><div className="text-[10px] opacity-70">GEAR</div><div id="gear" className="text-3xl font-black text-amber-300">N</div></div>
-          <div className="text-center"><div id="speed" className="text-5xl sm:text-6xl font-black text-white leading-none">0</div><div className="text-[10px] opacity-70">KM/H</div></div>
-          <div className="text-center"><div className="text-[10px] opacity-70">CAM</div><div id="camMode" className="text-sm font-bold text-cyan-300">CHASE</div></div>
+        <div className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 flex flex-col items-start gap-2">
+          {/* fuel gauge: visible while driving (also in the cockpit view), hidden on foot */}
+          <div id="fuelHud" className="glass flex w-[236px] items-center gap-3 px-4 py-2" style={{ display: 'none' }}>
+            <span className="text-[10px] font-black tracking-widest text-emerald-300">⛽ FUEL</span>
+            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/10" style={{ boxShadow: 'inset 0 0 6px rgba(0,0,0,.6)' }}>
+              <div id="fuelBar" className="h-full rounded-full" style={{ width: '100%', background: 'linear-gradient(90deg,#10b981,#6ee7b7)', transition: 'width .15s linear' }} />
+            </div>
+            <span id="fuelPct" className="w-[52px] text-right text-xs font-black tabular-nums text-white">100%</span>
+          </div>
+          <div id="gauge" className="glass px-5 py-3 flex items-end gap-5">
+            <div className="text-center"><div className="text-[10px] opacity-70">GEAR</div><div id="gear" className="text-3xl font-black text-amber-300">N</div></div>
+            <div className="text-center"><div id="speed" className="text-5xl sm:text-6xl font-black text-white leading-none">0</div><div className="text-[10px] opacity-70">KM/H</div></div>
+            <div className="text-center"><div className="text-[10px] opacity-70">CAM</div><div id="camMode" className="text-sm font-bold text-cyan-300">CHASE</div></div>
+          </div>
         </div>
 
         <MusicHud />
@@ -600,6 +788,7 @@ export default function App() {
 
       {mapOpen && <MapOverlay onClose={() => setMap(false)} />}
       {dealerOpen && <DealerOverlay onClose={() => setDealer(false)} />}
+      {villaOpen !== null && <VillaOverlay id={villaOpen} onClose={() => setVilla(null)} />}
 
       {/* start overlay */}
       <div id="start" className="hud">
@@ -615,6 +804,8 @@ export default function App() {
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
           <span className="text-pink-300">You start with 500 CC · earn more by mining crystals in Bonnie's Puh (pink cave, west beach): X pickaxe, R / click = +10 CC</span><br />
           <span className="text-orange-300">APEX MOTORS (north-west of the central junction): walk in, press E at the owner's desk · cars cost 250 – 400 CC</span><br />
+          <span className="text-teal-300">PALM GROVE VILLAS (north: drive up Ave C through the gateway): 25 luxury villas · pull onto a driveway or walk to a front gate and press E · 400 CC each · M map → teleport to an owned villa</span><br />
+          <span className="text-emerald-300">EDENFALL FUEL (east of the central junction): the tank drains as you drive · stop in a pump bay and press E · 20 CC = full tank in 10 s</span><br />
           Engine audio is synthesized live — turn your sound on.
         </div>
       </div>

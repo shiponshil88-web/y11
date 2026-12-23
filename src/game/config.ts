@@ -137,3 +137,74 @@ export const DEALER = {
 };
 /** inside the showroom, its canopy or the forecourt (used for the location read-out) */
 export const inDealer = (x: number, z: number) => x > DEALER.x0 - 6 && x < DEALER.x1 + 6 && z > DEALER.zB - 2 && z < DEALER.zF + 14;
+
+/* ------------------------------------------------------------------ PALM GROVE VILLAS (25-villa luxury neighbourhood, NORTH of the city)
+ * A tree-lined VILLA PARKWAY leaves the north end of Ave C (x = 0) straight through the fringe skyline and passes under the district
+ * gateway into a walled, palm-lined residential neighbourhood: a spine road (x = 0), two east-west streets and a roundabout at the head
+ * of the spine. 24 villas sit on four rows of six lots, the 25th ("Grand Estate") closes the spine. World: -z = North. */
+export const VILLA_PRICE = 400;
+export const VD = {
+  name: 'PALM GROVE VILLAS',
+  x0: -298, x1: 298, zN: -1108, zS: -527, // walled district
+  gateZ: -534, // gateway arch over the parkway
+  hw: 10, // parkway / spine half-width
+  streetHW: 9, streetX: 262, // east-west residential streets (half-width, half-length)
+  streets: [-650, -842], // street centre-lines (z)
+  round: { x: 0, z: -975, r: 22 }, // roundabout at the head of the spine
+  parkway: { z0: -RING_IN, z1: -RING_OUT }, // the stretch that crosses the fringe ring
+};
+/** is the point inside the walled villa district (or on the parkway leading to it)? */
+export const inVillaDistrict = (x: number, z: number) => x > VD.x0 - 4 && x < VD.x1 + 4 && z > VD.zN - 4 && z < VD.zS + 6;
+
+export interface VillaDef {
+  id: number; // 1..25
+  cx: number; // lot centre x
+  zf: number; // z of the lot's street-side (front) edge
+  dir: 1 | -1; // +1: the lot runs towards +z from its front edge, -1: towards -z
+  hw: number; // lot half-width
+  grand: boolean;
+  pad: { x: number; z: number; hw: number; hd: number }; // driveway parking pad zone (axis aligned)
+  gate: { x: number; z: number }; // pedestrian front gate
+  marker: { x: number; z: number }; // roadside property marker
+  spawn: { x: number; z: number; yaw: number }; // where the car appears when you spawn at the villa (on the pad, nose to the street)
+}
+const LOT_COLS = [-196, -124, -52, 52, 124, 196];
+export const VILLAS: VillaDef[] = (() => {
+  const out: VillaDef[] = [];
+  const mk = (cx: number, zf: number, dir: 1 | -1, grand = false) => {
+    const id = out.length + 1;
+    const padX = cx - 17;
+    out.push({
+      id, cx, zf, dir, hw: grand ? 60 : 34, grand,
+      pad: { x: padX, z: zf + dir * 10.5, hw: 6, hd: 14 },
+      gate: { x: cx + 6.5, z: zf + dir * 3 },
+      marker: { x: cx - 8.5, z: zf + dir * 1.5 },
+      spawn: { x: padX, z: zf + dir * 11, yaw: dir > 0 ? 0 : Math.PI },
+    });
+  };
+  const [s1, s2] = VD.streets;
+  for (const cx of LOT_COLS) mk(cx, s1 + 12, 1); // #01-06  street 1, south side (faces north)
+  for (const cx of LOT_COLS) mk(cx, s1 - 12, -1); // #07-12 street 1, north side (faces south)
+  for (const cx of LOT_COLS) mk(cx, s2 + 12, 1); // #13-18 street 2, south side
+  for (const cx of LOT_COLS) mk(cx, s2 - 12, -1); // #19-24 street 2, north side
+  mk(0, VD.round.z - VD.round.r - 5, -1, true); // #25 the Grand Estate at the head of the spine
+  return out;
+})();
+
+/* ------------------------------------------------------------------ EDENFALL FUEL (gas station on an avenue lot)
+ * Block (3,2) = the south-east quadrant just east of the central junction's east arm; it faces NORTH onto the central avenue (z = 0). */
+export const GAS = {
+  name: 'EDENFALL FUEL',
+  price: 20, seconds: 10,
+  bi: 3, bj: 2,
+  rect: { x0: 222, x1: 280, z0: 18, z1: 78 }, // lots touching this rectangle are cleared for the station
+  forecourt: { x0: 222, x1: 288, z0: 13.5, z1: 80 },
+  canopy: { x0: 233, x1: 275, z0: 21, z1: 47, y: 5.8 },
+  islands: [245, 254, 263], // pump island centre x (islands run along z)
+  islandZ: { z0: 29.5, z1: 38.5 },
+  bays: [240, 249.5, 258.5, 268], // pump bay centre x (cars park nose-south / nose-north between the islands)
+  bayZ: 34, bayHW: 2.7, bayHD: 7.5,
+  store: { x0: 232, x1: 276, z0: 62, z1: 76, h: 4.4 },
+  pylon: { x: 225, z: 17.5 },
+};
+export const inGasStation = (x: number, z: number) => x > GAS.forecourt.x0 - 2 && x < GAS.forecourt.x1 + 2 && z > GAS.forecourt.z0 - 3 && z < GAS.forecourt.z1;
