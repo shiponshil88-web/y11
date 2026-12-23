@@ -627,7 +627,7 @@ export function buildCave(root: THREE.Group, obstacles: Obs[]): Cave {
     },
     reset: () => { state.inside = false; state.equipped = false; state.light = 0; swingT = -1; state.swing = -1; wasInCave = false; },
     onMine: null, onNotice: null,
-    map: { x: ox + 2, z: oz, name: "BONNIE'S PUH" },
+    map: { x: ox, z: oz, name: "BONNIE'S PUH" }, // exact mouth coordinates: x -480, z 462
   };
   void CHAMBERS;
   return cave;

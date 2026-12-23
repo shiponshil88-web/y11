@@ -4,6 +4,8 @@ import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ } from './game/config';
 import { musicPlayer } from './game/music';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
+import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
+import DealerOverlay from './ui/DealerOverlay';
 
 const Kbd = ({ children }: { children: React.ReactNode }) => (
   <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
@@ -162,6 +164,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       ctx.stroke(pSlip);
       // Edenfall Galleria luxury mall plot
       if (map.mall) drawMallPlot(ctx, map.mall, px);
+      if (map.dealer) drawDealerPlot(ctx, map.dealer, px);
       ctx.restore();
 
       const toX = (x: number) => w / 2 + (x - v.x) * sc;
@@ -224,7 +227,41 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.restore();
       }
 
-      // BONNIE'S PUH pin
+      // APEX MOTORS pin (luxury car dealership)
+      if (map.dealer) {
+        const dm = map.dealer;
+        const dx = toX(dm.pin.x), dy = toY(dm.zF + 6);
+        const pulse = 0.5 + 0.5 * Math.sin(now / 400);
+        const pr = Math.max(8, Math.min(15, 2.8 * sc + 6));
+        ctx.save();
+        ctx.shadowColor = '#ff7a1a'; ctx.shadowBlur = 12;
+        ctx.fillStyle = 'rgba(30,12,4,.92)'; ctx.strokeStyle = `rgba(255,140,50,${0.7 + 0.3 * pulse})`; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(dx, dy - pr * 1.9, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ff9a3c';
+        ctx.beginPath(); ctx.moveTo(dx - pr * 0.55, dy - pr * 1.55); ctx.lineTo(dx + pr * 0.55, dy - pr * 1.55); ctx.lineTo(dx, dy - pr * 0.2); ctx.closePath(); ctx.fill();
+        drawCarGlyph(ctx, dx, dy - pr * 1.9, pr * 0.78);
+        ctx.restore();
+        ctx.save();
+        ctx.lineJoin = 'round';
+        const fs3 = Math.max(9, Math.min(17, 2.6 * sc + 5));
+        ctx.font = `800 ${fs3}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(6,10,22,.95)'; ctx.strokeText('APEX MOTORS', dx, dy + 12); ctx.fillStyle = '#ffc08a'; ctx.fillText('APEX MOTORS', dx, dy + 12);
+        if (v.k >= 2.0) {
+          ctx.font = `700 ${Math.max(8, fs3 * 0.6)}px Orbitron, sans-serif`;
+          ctx.lineWidth = 3; ctx.strokeText('LUXURY CARS · 200–400 CC', dx, dy + 12 + fs3 * 1.1);
+          ctx.fillStyle = '#ffe3c9'; ctx.fillText('LUXURY CARS · 200–400 CC', dx, dy + 12 + fs3 * 1.1);
+        }
+        if (v.k >= 3.0) {
+          ctx.font = `700 ${Math.max(8, fs3 * 0.55)}px Orbitron, sans-serif`;
+          ctx.fillStyle = '#ffd9ae'; ctx.lineWidth = 3;
+          ctx.strokeText('DELIVERY BAY', toX(dm.bay.x), toY(dm.bay.z)); ctx.fillText('DELIVERY BAY', toX(dm.bay.x), toY(dm.bay.z));
+          ctx.fillStyle = '#9fe7ff'; ctx.strokeText('OPEN ENTRANCE', toX(dm.door.x), toY(dm.zF + 5)); ctx.fillText('OPEN ENTRANCE', toX(dm.door.x), toY(dm.zF + 5));
+        }
+        ctx.restore();
+      }
+
+      // BONNIE'S PUH · beach crystal cave pin, at its exact mouth coordinates (x -480, z 462)
       if (map.cave) {
         const cx = toX(map.cave.x), cy = toY(map.cave.z);
         const pulse = 0.5 + 0.5 * Math.sin(now / 380);
@@ -236,8 +273,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = '#ff7ac8';
         ctx.beginPath(); ctx.moveTo(cx - pr * 0.55, cy - pr * 1.55); ctx.lineTo(cx + pr * 0.55, cy - pr * 1.55); ctx.lineTo(cx, cy - pr * 0.2); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#ffd1ec'; ctx.font = `900 ${pr * 1.1}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('⛏', cx, cy - pr * 1.9);
+        drawCrystalGlyph(ctx, cx, cy - pr * 1.9, pr * 0.62);
         ctx.restore();
         ctx.save();
         ctx.lineJoin = 'round';
@@ -245,10 +281,12 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.font = `800 ${fs2}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(6,10,22,.95)'; ctx.strokeText("BONNIE'S PUH", cx, cy + 12);
         ctx.fillStyle = '#ffb3e1'; ctx.fillText("BONNIE'S PUH", cx, cy + 12);
+        ctx.font = `700 ${Math.max(8, fs2 * 0.62)}px Orbitron, sans-serif`;
+        ctx.lineWidth = 3; ctx.strokeText('BEACH CRYSTAL CAVE', cx, cy + 12 + fs2 * 1.1);
+        ctx.fillStyle = '#ffe1f3'; ctx.fillText('BEACH CRYSTAL CAVE', cx, cy + 12 + fs2 * 1.1);
         if (v.k >= 2.2) {
-          ctx.font = `700 ${Math.max(8, fs2 * 0.62)}px Orbitron, sans-serif`;
-          ctx.lineWidth = 3; ctx.strokeText('PINK CAVE · PICKAXE MINING +10 CC', cx, cy + 12 + fs2 * 1.1);
-          ctx.fillStyle = '#ffe1f3'; ctx.fillText('PINK CAVE · PICKAXE MINING +10 CC', cx, cy + 12 + fs2 * 1.1);
+          ctx.strokeText('PICKAXE MINING +10 CC · X -480 Z 462', cx, cy + 12 + fs2 * 2.2);
+          ctx.fillText('PICKAXE MINING +10 CC · X -480 Z 462', cx, cy + 12 + fs2 * 2.2);
         }
         ctx.restore();
       }
@@ -343,7 +381,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -369,7 +407,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#e6ccb2]" />WEST BEACH</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-600" />OCEAN</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
-          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH CAVE</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH · BEACH CRYSTAL CAVE</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />APEX MOTORS DEALERSHIP</span>
         </div>
         <div className="opacity-80">
           <span className="text-cyan-300">DRAG</span> PAN · <span className="text-cyan-300">SCROLL</span> ZOOM · <Kbd>M</Kbd> / <Kbd>ESC</Kbd> CLOSE · NORTH UP
@@ -418,6 +457,15 @@ export default function App() {
 
   const [mapOpen, setMapOpen] = useState(false);
   const mapOpenRef = useRef(false);
+  // APEX MOTORS dealership overlay (opened with E at the owner's desk / a display car)
+  const [dealerOpen, setDealerOpen] = useState(false);
+  const dealerOpenRef = useRef(false);
+  const setDealer = useCallback((v: boolean) => {
+    dealerOpenRef.current = v;
+    bridge.paused = v; // freezes the simulation while the showroom UI is up
+    setDealerOpen(v);
+    if (!v) (document.activeElement as HTMLElement | null)?.blur?.();
+  }, []);
   const setMap = useCallback((v: boolean) => {
     mapOpenRef.current = v;
     bridge.paused = v; // freezes the simulation while the map is up
@@ -428,11 +476,19 @@ export default function App() {
     const stop = startGame(host.current!);
     return stop;
   }, []);
+  useEffect(() => {
+    bridge.ui.openDealer = () => { if (bridge.playing && !mapOpenRef.current) setDealer(true); };
+    return () => { bridge.ui.openDealer = null; };
+  }, [setDealer]);
 
   // M toggles the full-screen map, Esc closes it
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (dealerOpenRef.current) { // showroom UI: Esc / E closes it, everything else is ignored
+        if (e.code === 'Escape' || e.code === 'KeyE') setDealer(false);
+        return;
+      }
       if (e.code === 'KeyM') {
         if (mapOpenRef.current) setMap(false);
         else if (bridge.playing && bridge.map) setMap(true);
@@ -443,7 +499,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       bridge.paused = false;
     };
-  }, [setMap]);
+  }, [setMap, setDealer]);
 
   return (
     <>
@@ -452,43 +508,28 @@ export default function App() {
 
       {/* HUD */}
       <div id="hud" className="hud fixed inset-0 pointer-events-none select-none text-cyan-50">
-        {/* top-left: title + score */}
+        {/* top-left: title + compact CC balance pill */}
         <div className="absolute top-4 left-4 sm:top-6 sm:left-6">
           <div className="font-black text-xl sm:text-2xl tracking-widest text-cyan-300">DREAMLIFE</div>
           <div className="text-[10px] sm:text-xs text-fuchsia-300 opacity-90">EDENFALL METROPOLIS // LEFT-HAND DRIVE // RIGHT-SIDE TRAFFIC</div>
-          <div className="glass mt-3 px-4 py-3 min-w-[190px]">
-            <div className="text-[10px] opacity-70">SCORE</div>
-            <div id="score" className="text-2xl sm:text-3xl font-black text-white">0</div>
-            <div className="flex justify-between gap-6 mt-1 text-[10px] opacity-80">
-              <span>BEST <b id="best" className="text-amber-300">0</b></span>
-              <span>DIST <b id="dist" className="text-cyan-300">0.0</b> KM</span>
-            </div>
-          </div>
-          {/* economy: CC balance (Cum Coins) + passive cruising income timer */}
-          <div className="glass relative mt-2 min-w-[190px] px-4 py-2.5" title="CC = Cum Coins · +5 CC every 30 s of driving or exploring · +10 CC per pickaxe swing in Bonnie's Puh" style={{ borderColor: 'rgba(255,110,200,.4)', boxShadow: '0 0 18px rgba(255,47,160,.18)' }}>
-            <div className="flex items-end justify-between">
-              <div>
-                <div className="text-[10px] opacity-70">BALANCE</div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="inline-flex h-5 w-5 translate-y-[3px] items-center justify-center rounded-full text-[9px] font-black text-[#4a0d37]" style={{ background: 'radial-gradient(circle at 35% 30%,#ffe3f4,#ff5fb8 70%)', boxShadow: '0 0 10px rgba(255,95,184,.7)' }}>C</span>
-                  <span id="ccBal" className="text-2xl font-black text-white tabular-nums transition-colors duration-300">500</span>
-                  <span className="text-sm font-black text-pink-300">CC</span>
-                </div>
-              </div>
-              <div id="ccNext" className="pb-1 text-[9px] text-pink-200/70">+5 CC IN 30S</div>
-            </div>
-            <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/10">
-              <div id="ccBar" className="h-full rounded-full" style={{ width: '0%', background: 'linear-gradient(90deg,#ff5fb8,#fcd34d)' }} />
-            </div>
+          {/* economy: just the CC balance (CC is earned by mining crystals in Bonnie's Puh) */}
+          <div
+            className="relative mt-3 inline-flex items-center gap-2 rounded-full border px-3 py-1.5"
+            title="CC · earn it by mining crystals in Bonnie's Puh (+10 CC per pickaxe swing)"
+            style={{ background: 'linear-gradient(180deg, rgba(36,8,28,.72), rgba(14,8,26,.55))', borderColor: 'rgba(255,110,200,.45)', boxShadow: '0 0 16px rgba(255,47,160,.2)', backdropFilter: 'blur(6px)' }}
+          >
+            <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full text-[9px] font-black text-[#4a0d37]" style={{ background: 'radial-gradient(circle at 35% 30%,#ffe3f4,#ff5fb8 70%)', boxShadow: '0 0 8px rgba(255,95,184,.7)' }}>C</span>
+            <span id="ccBal" className="text-base font-black text-white tabular-nums leading-none transition-colors duration-300">500</span>
+            <span className="text-[10px] font-black text-pink-300 leading-none">CC</span>
             <div id="ccPops" className="pointer-events-none absolute left-1/2 top-0 h-0 w-0" />
           </div>
         </div>
 
         {/* top-right: time + minimap */}
         <div className="absolute top-4 right-4 sm:top-6 sm:right-6 flex flex-col gap-2 items-end">
-          <div id="timeChip" className="chip glass px-4 py-2 w-[230px]" title="1 real hour = 1 in-game day · press T to skip Morning → Afternoon → Sunset → Night">
+          <div id="timeChip" className="glass px-4 py-2 w-[230px]" title="1 real hour = 1 in-game day">
             <div className="flex items-center justify-between text-xs">
-              <span className="opacity-70">TIME <Kbd>T</Kbd></span>
+              <span className="opacity-70">TIME</span>
               <span className="flex items-center gap-2">
                 <span id="clockLabel" className="font-black text-sm tabular-nums text-white">09:00</span>
                 <span id="timeLabel" className="font-black text-sm">☀ DAY</span>
@@ -529,6 +570,13 @@ export default function App() {
           <span>Press <b className="text-cyan-300">[F]</b> to Enter Vehicle</span>
         </div>
 
+        {/* APEX MOTORS: desk / display-car prompt (shown on foot inside the showroom) */}
+        <div
+          id="dealPrompt"
+          className="glass absolute left-1/2 bottom-[21%] flex items-center gap-3 px-5 py-2.5 text-sm sm:text-base text-white"
+          style={{ opacity: 0, transform: 'translate(-50%,8px)', transition: 'opacity .25s, transform .25s', borderColor: 'rgba(255,140,50,.6)', boxShadow: '0 0 22px rgba(255,122,26,.35)' }}
+        />
+
         {/* pickaxe / mining hint (Bonnie's Puh) + big floating +10 CC */}
         <div
           id="mineHint"
@@ -541,36 +589,17 @@ export default function App() {
         <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
 
         {/* bottom-left gauge */}
-        <div className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 glass px-5 py-3 flex items-end gap-5">
+        <div id="gauge" className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 glass px-5 py-3 flex items-end gap-5">
           <div className="text-center"><div className="text-[10px] opacity-70">GEAR</div><div id="gear" className="text-3xl font-black text-amber-300">N</div></div>
           <div className="text-center"><div id="speed" className="text-5xl sm:text-6xl font-black text-white leading-none">0</div><div className="text-[10px] opacity-70">KM/H</div></div>
           <div className="text-center"><div className="text-[10px] opacity-70">CAM</div><div id="camMode" className="text-sm font-bold text-cyan-300">CHASE</div></div>
         </div>
 
         <MusicHud />
-
-        {/* bottom-centre controls */}
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 text-[10px] sm:text-[11px] opacity-80 text-center leading-5 hidden lg:block">
-          <div id="helpDrive">
-            W/↑ THROTTLE &nbsp; S/↓ BRAKE · REVERSE<br />
-            A/D ←/→ STEER &nbsp; <span className="text-fuchsia-300">SPACE HANDBRAKE DRIFT</span><br />
-            C CAMERA (CHASE · HOOD · COCKPIT · FAR) &nbsp; <span className="text-cyan-300">F EXIT CAR</span><br />
-            <span className="text-cyan-300">M MAP</span> &nbsp; V RESET TO LANE &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
-            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE<br />
-            <span className="text-pink-300">BONNIE'S PUH (WEST BEACH): F EXIT CAR · WALK DOWN THE PINK ENTRANCE · X PICKAXE</span>
-          </div>
-          <div id="helpFoot" style={{ display: 'none' }}>
-            WASD/ARROWS WALK &nbsp; <span className="text-fuchsia-300">SHIFT SPRINT</span> &nbsp; SPACE JUMP<br />
-            DRAG MOUSE / Q E ORBIT CAMERA &nbsp; C 1ST / 3RD PERSON<br />
-            <span className="text-cyan-300">F ENTER CAR (WITHIN 3 M OF THE DRIVER DOOR)</span><br />
-            <span className="text-cyan-300">M MAP</span> &nbsp; <span className="text-cyan-300">T TIME OF DAY</span><br />
-            <span className="text-pink-300">IN BONNIE'S PUH: X EQUIP PICKAXE · R / CLICK SWING (+10 CC)</span><br />
-            <span className="text-fuchsia-300">U IMPORT MUSIC · P PLAY/PAUSE · N NEXT TRACK</span> &nbsp; SHIFT+N MUTE
-          </div>
-        </div>
       </div>
 
       {mapOpen && <MapOverlay onClose={() => setMap(false)} />}
+      {dealerOpen && <DealerOverlay onClose={() => setDealer(false)} />}
 
       {/* start overlay */}
       <div id="start" className="hud">
@@ -580,11 +609,12 @@ export default function App() {
         <div id="startPrompt" className="mt-10 text-lg sm:text-xl font-black text-amber-300">GENERATING CITY…</div>
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
-          C camera (chase · hood · LHD cockpit) · F exit / enter car · M map · V reset to lane · T time of day (1 real hour = 1 in-game day)<br />
+          C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
           Drive west to the open sunset beach &amp; pier · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
-          <span className="text-pink-300">You start with 500 CC · earn +5 CC every 30 s of driving / exploring · Bonnie's Puh (pink cave, west beach): X pickaxe, R / click to mine +10 CC</span><br />
+          <span className="text-pink-300">You start with 500 CC · earn more by mining crystals in Bonnie's Puh (pink cave, west beach): X pickaxe, R / click = +10 CC</span><br />
+          <span className="text-orange-300">APEX MOTORS (north-west of the central junction): walk in, press E at the owner's desk · cars cost 250 – 400 CC</span><br />
           Engine audio is synthesized live — turn your sound on.
         </div>
       </div>

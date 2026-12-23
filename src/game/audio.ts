@@ -1,4 +1,5 @@
 import { clamp } from './math';
+import type { EngineVoice } from './garage';
 
 export interface AudioRig {
   ctx: AudioContext;
@@ -87,18 +88,26 @@ export function sfx(audio: AudioRig | null, kind: 'near' | 'crash' | 'bump' | 'p
   }
 }
 
+/** swap the synthesised engine's waveforms (called when another car is equipped) */
+export function setEngineVoice(audio: AudioRig | null, v: EngineVoice) {
+  if (!audio) return;
+  audio.o1.type = v.w1;
+  audio.o2.type = v.w2;
+}
+
 export function updateAudio(
   audio: AudioRig | null,
-  o: { throttle: number; gear: number; kmh: number; playing: boolean; speed: number; maxSpeed: number; skid: number }
+  o: { throttle: number; gear: number; kmh: number; playing: boolean; speed: number; maxSpeed: number; skid: number; gearKmh: number; voice: EngineVoice }
 ) {
   if (!audio) return;
   const t = audio.ctx.currentTime;
-  const frac = o.gear ? clamp((o.kmh - (o.gear - 1) * 50) / 50, 0, 1.2) : 0;
-  const f = 46 + (0.2 + frac * 0.8) * 90 + o.gear * 4;
+  const v = o.voice;
+  const frac = o.gear ? clamp((o.kmh - (o.gear - 1) * o.gearKmh) / o.gearKmh, 0, 1.2) : 0;
+  const f = (46 + (0.2 + frac * 0.8) * 90 + o.gear * 4) * v.mult;
   audio.o1.frequency.setTargetAtTime(f, t, 0.05);
-  audio.o2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-  audio.lp.frequency.setTargetAtTime(380 + frac * 700 + o.throttle * 300, t, 0.08);
-  audio.eg.gain.setTargetAtTime(o.playing ? 0.05 + o.throttle * 0.05 : 0.03, t, 0.1);
+  audio.o2.frequency.setTargetAtTime(f * v.sub, t, 0.05);
+  audio.lp.frequency.setTargetAtTime((380 + frac * 700 + o.throttle * 300) * v.lp, t, 0.08);
+  audio.eg.gain.setTargetAtTime((o.playing ? 0.05 + o.throttle * 0.05 : 0.03) * v.vol, t, 0.1);
   audio.wind.fl.frequency.setTargetAtTime(300 + o.speed * 8, t, 0.2);
   audio.wind.g.gain.setTargetAtTime(clamp(o.speed / o.maxSpeed, 0, 1) * 0.05, t, 0.2);
   audio.skid.g.gain.setTargetAtTime(clamp(o.skid, 0, 1) * 0.05, t, 0.06);

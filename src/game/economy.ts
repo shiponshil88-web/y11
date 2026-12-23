@@ -1,12 +1,10 @@
 /**
  * In-game economy: the CC currency (Cum Coins).
- * One tiny store shared by the engine (earning loops, mining) and any future shop: balance + earn / spend + subscribe.
+ * One tiny store shared by the engine (mining rewards) and the Apex Motors dealership. CC is earned strictly through gameplay (mining crystals), there is no passive income: balance + earn / spend + subscribe.
  * The wallet is persisted in localStorage; a brand-new player starts with 500 CC so they can test buying straight away.
  */
 const KEY = 'dreamlifeCC';
 export const START_CC = 500;
-export const CRUISE_INCOME = 5; // +5 CC ...
-export const CRUISE_PERIOD = 30; // ... for every 30 s of driving / exploring
 export const MINE_REWARD = 10; // +10 CC per mining action in Bonnie's Puh
 
 type Listener = (balance: number, delta: number, reason: string) => void;

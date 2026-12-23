@@ -4,25 +4,26 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
-import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall } from './config';
+import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer } from './config';
 import { drawMallPlot, drawBag } from './mallMapDraw';
+import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './dealerMapDraw';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
-import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from './cars';
+import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat, contactShadowMat } from './cars';
 import { Traffic, type AICar } from './traffic';
-import { initAudio, sfx, updateAudio, type AudioRig } from './audio';
+import { initAudio, sfx, updateAudio, setEngineVoice, type AudioRig } from './audio';
 import { bridge } from './shared';
-import { buildCockpit, COCKPIT_EYE, COCKPIT_TARGET, COCKPIT_FOV } from './cockpit';
+import { buildCockpit, COCKPIT_EYE, COCKPIT_TARGET, COCKPIT_FOV, type Cockpit } from './cockpit';
+import { buildLuxCar } from './luxCars';
+import { CARS, garage, topKmh, type CarId } from './garage';
+import type { DealerZone } from './dealership';
 import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
 import { musicPlayer } from './music';
 import { moonTex } from './beach';
-import { economy, CRUISE_INCOME, CRUISE_PERIOD } from './economy';
+import { economy } from './economy';
 
-const MAX_SPEED = 78;
-const REV_MAX = 14;
-const WHEEL_BASE = 2.8;
 const CAR_R = 1.05;
 
 const fontsReady = () =>
@@ -154,9 +155,35 @@ function boot(host: HTMLElement): () => void {
   const traffic = new Traffic(scene, 26);
   player.rotation.order = 'YXZ'; // yaw first, then pitch (kerb ramps), then roll
   // left-hand-drive cockpit (shown only with the cockpit camera) + the controllable character
-  const cockpit = buildCockpit();
-  player.add(cockpit.group);
-  const roofMesh = player.getObjectByName('roof');
+  const stockCockpit = buildCockpit(CARS.stock.cockpit);
+  player.add(stockCockpit.group);
+  // garage: the stock sedan + the three APEX MOTORS cars share the one physics body; only model / cockpit / spec change
+  interface Ride { id: CarId; model: THREE.Object3D; roof: THREE.Object3D | null; cockpit: Cockpit }
+  const rides = new Map<CarId, Ride>();
+  rides.set('stock', { id: 'stock', model: player.getObjectByName('playerCar')!, roof: player.getObjectByName('roof') ?? null, cockpit: stockCockpit });
+  let ride = rides.get('stock')!;
+  let spec = CARS.stock;
+  const getRide = (id: CarId): Ride => {
+    let r = rides.get(id);
+    if (!r) {
+      const lux = buildLuxCar(id as 'suv' | 'roadster' | 'supercar', { head: headMat, tail: playerTailMat, shadow: contactShadowMat });
+      lux.group.visible = false;
+      player.add(lux.group);
+      const ck = buildCockpit(CARS[id].cockpit);
+      player.add(ck.group);
+      r = { id, model: lux.group, roof: lux.roof, cockpit: ck };
+      rides.set(id, r);
+    }
+    return r;
+  };
+  let audio: AudioRig | null = null;
+  function setRide(id: CarId) {
+    const r = getRide(id);
+    for (const o of rides.values()) { o.model.visible = o === r; if (o !== r) o.cockpit.group.visible = false; }
+    ride = r; spec = CARS[id];
+    setEngineVoice(audio, spec.engine);
+  }
+  setRide(garage.equipped);
   const walker = new Walker(scene);
   const cave = city.cave; // Bonnie's Puh
   cave.attach(walker.human, camera);
@@ -190,9 +217,6 @@ function boot(host: HTMLElement): () => void {
   const TL: [number, string][] = [
     [0, 'night'], [4.5 * HOUR, 'night'], [7 * HOUR, 'day'], [16 * HOUR, 'day'], [17.7 * HOUR, 'sunset'], [18.4 * HOUR, 'sunset'], [20.2 * HOUR, 'night'], [1, 'night'],
   ];
-  // T hotkey jumps: Morning -> Afternoon -> Sunset -> Night
-  const ANCHOR_DEF: [number, string][] = [[8, 'MORNING'], [14.5, 'AFTERNOON'], [18, 'SUNSET'], [22, 'NIGHT']];
-  const ANCHORS = ANCHOR_DEF.map(([h]) => h * HOUR);
   const CYCLE_SECONDS = 3600; // 3,600 s of real time = one full 24 h in-game day
   const ENV: Key & { phase: string } = {
     top: new THREE.Color(), hor: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), hemiSky: new THREE.Color(), hemiGnd: new THREE.Color(),
@@ -210,7 +234,7 @@ function boot(host: HTMLElement): () => void {
     const dom = u < 0.5 ? n0 : n1;
     ENV.phase = n0 === 'night' && n1 === 'day' && u > 0.1 && u < 0.9 ? 'dawn' : dom;
   }
-  const time = { t: 9 * HOUR, skipTo: null as number | null };
+  const time = { t: 9 * HOUR };
   const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), sunLight = new THREE.Vector3();
   // fixed moon over the ocean (west, ~22 deg up); it also acts as the night-time light direction
   const moonDir = new THREE.Vector3(-0.9, 0.38, 0.22).normalize();
@@ -218,16 +242,6 @@ function boot(host: HTMLElement): () => void {
     const m = Math.floor(mod(t, 1) * 1440 + 1e-6) % 1440;
     return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   };
-  function cycleTimeOfDay() {
-    const cur = time.skipTo !== null ? time.skipTo : time.t;
-    const ai = ANCHORS.findIndex((a) => a > mod(cur, 1) + 0.01);
-    const base = Math.floor(cur);
-    time.skipTo = ai >= 0 ? base + ANCHORS[ai] : base + 1 + ANCHORS[0];
-    if (time.skipTo <= time.t) time.skipTo += 1;
-    const [h, name] = ANCHOR_DEF[ai >= 0 ? ai : 0];
-    toast(`TIME → ${name} · ${String(h).padStart(2, '0')}:00`);
-  }
-
   /* ------------------------------------------------------------------ toast / popups */
   function toast(msg: string) {
     const el = $('toast');
@@ -263,7 +277,6 @@ function boot(host: HTMLElement): () => void {
   // active entity (car while driving, character on foot): what the camera, minimaps, sun and traffic follow
   const act = { x: START_X, z: START_Z, yaw: 0 };
   const keys: Record<string, boolean> = {};
-  let audio: AudioRig | null = null;
 
   function resetRun() {
     Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, invuln: 0, driftPts: 0 });
@@ -332,6 +345,7 @@ function boot(host: HTMLElement): () => void {
     bridge.playing = true;
     resetRun();
     audio = initAudio(S.muted);
+    setEngineVoice(audio, spec.engine);
     musicPlayer.connect(audio);
     startEl.style.opacity = '0';
     setTimeout(() => (startEl.style.display = 'none'), 650);
@@ -349,7 +363,6 @@ function boot(host: HTMLElement): () => void {
     keys[e.code] = true;
     if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
     switch (e.code) {
-      case 'KeyT': cycleTimeOfDay(); break;
       case 'KeyC':
         if (S.mode === 'play' && S.onFoot) { walker.toggleView(); toast(walker.fpv ? 'FIRST PERSON' : 'THIRD PERSON'); }
         else S.camMode = (S.camMode + 1) % 4;
@@ -365,6 +378,7 @@ function boot(host: HTMLElement): () => void {
         if (S.mode === 'play') toast(S.onFoot ? cave.toggleEquip() : "GET OUT OF THE CAR (F) AND WALK INTO BONNIE'S PUH ON THE WEST BEACH");
         break;
       case 'KeyR': swingPick(); break;
+      case 'KeyE': if (S.mode === 'play' && S.onFoot && dealerZone) openDealer(); break; // Apex Motors desk / display cars
     }
     startGameMode();
   });
@@ -398,12 +412,7 @@ function boot(host: HTMLElement): () => void {
   });
   const onStartPointer = () => startGameMode();
   startEl.addEventListener('pointerdown', onStartPointer);
-  const timeChip = $('timeChip');
-  timeChip.addEventListener('click', cycleTimeOfDay);
-  cleanups.push(() => {
-    startEl.removeEventListener('pointerdown', onStartPointer);
-    timeChip.removeEventListener('click', cycleTimeOfDay);
-  });
+  cleanups.push(() => startEl.removeEventListener('pointerdown', onStartPointer));
   on('resize', () => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -414,11 +423,9 @@ function boot(host: HTMLElement): () => void {
 
   /* ------------------------------------------------------------------ per-frame: time / environment */
   function updateTime(dt: number) {
-    if (time.skipTo !== null) {
-      time.t += 0.17 * dt;
-      if (time.t >= time.skipTo) { time.t = mod(time.skipTo, 1); time.skipTo = null; }
-    } else time.t += dt / CYCLE_SECONDS;
-    time.t = time.t > 1 && time.skipTo === null ? time.t - 1 : time.t;
+    // strictly natural: 3,600 s of real time = one 24 h in-game day (no skipping)
+    time.t += dt / CYCLE_SECONDS;
+    if (time.t > 1) time.t -= 1;
   }
   const yellowBase = new THREE.Color(0xf5c518);
   function applyEnvironment() {
@@ -467,6 +474,7 @@ function boot(host: HTMLElement): () => void {
       moonDir, moonI: clamp(ENV.star, 0, 1), light: dayF * dayF * (3 - 2 * dayF), lamp: ENV.lamp,
     });
     city.mall.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, hor: ENV.hor });
+    city.dealer.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, px: act.x, pz: act.z });
     cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
@@ -545,9 +553,9 @@ function boot(host: HTMLElement): () => void {
     if (play) {
       if (up && !down) {
         if (vf < -0.6) vf += 42 * dt;
-        else { throttle = 1; vf += (24 * (1 - Math.max(vf, 0) / (MAX_SPEED * 1.04)) + 3) * dt; }
+        else { throttle = 1; vf += (spec.accel * (1 - Math.max(vf, 0) / (spec.maxSpeed * 1.04)) + 3) * dt; }
       } else if (down && !up) {
-        if (vf > 0.6) vf = Math.max(0, vf - 46 * dt); // S while rolling = brake
+        if (vf > 0.6) vf = Math.max(0, vf - spec.brake * dt); // S while rolling = brake
         else { throttle = 0.4; vf -= 11 * dt; } // S when stopped = reverse
       } else {
         const drag = (3 + Math.abs(vf) * 0.02) * dt;
@@ -558,7 +566,7 @@ function boot(host: HTMLElement): () => void {
         const dec = S.onFoot ? 40 : clamp(7 + Math.abs(vf) * 0.4, 7, 26);
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), dec * dt);
       }
-      vf = clamp(vf, -REV_MAX, MAX_SPEED);
+      vf = clamp(vf, -spec.revMax, spec.maxSpeed);
     }
     S.throttle = throttle;
     // recompose along old axes
@@ -567,12 +575,12 @@ function boot(host: HTMLElement): () => void {
 
     // speed-sensitive steering (bicycle model with a lateral-grip limit)
     const steerIn = play ? (right ? 1 : 0) - (left ? 1 : 0) : 0;
-    const sf = clamp(Math.abs(vf) / MAX_SPEED, 0, 1);
-    const dmax = lerp(0.55, 0.06, Math.pow(sf, 0.45));
+    const sf = clamp(Math.abs(vf) / spec.maxSpeed, 0, 1);
+    const dmax = lerp(spec.steerLo, spec.steerHi, Math.pow(sf, 0.45));
     S.steer += (steerIn * dmax - S.steer) * (1 - Math.exp(-dt * (steerIn ? 8 : 12)));
     S.steerN = dmax > 1e-4 ? S.steer / dmax : 0; // -1..1: how far the wheel is turned (drives the cockpit steering wheel)
-    let omega = (vf * Math.tan(S.steer)) / WHEEL_BASE;
-    const wMax = Math.min(2.4, (hb ? 34 : 21) / Math.max(Math.abs(vf), 1));
+    let omega = (vf * Math.tan(S.steer)) / spec.wheelBase;
+    const wMax = Math.min(2.4, (hb ? spec.yawRate * 1.62 : spec.yawRate) / Math.max(Math.abs(vf), 1));
     omega = clamp(omega, -wMax, wMax);
     if (hb && Math.abs(vf) > 5) omega *= 1.5;
     S.yaw -= omega * dt;
@@ -583,7 +591,7 @@ function boot(host: HTMLElement): () => void {
     fx = -sy; fz = -cy; rx2 = cy; rz2 = -sy;
     vf = S.vx * fx + S.vz * fz;
     vl = S.vx * rx2 + S.vz * rz2;
-    const gripT = hb ? 0.9 : 8;
+    const gripT = hb ? spec.slideGrip : spec.grip;
     S.grip += (gripT - S.grip) * (1 - Math.exp(-dt * (hb ? 14 : 3.2)));
     const vlOld = vl;
     vl *= Math.exp(-S.grip * dt);
@@ -653,13 +661,14 @@ function boot(host: HTMLElement): () => void {
 
     // ride over the kerb ramps: sample the ground under the front and rear axles
     const fyx = -Math.sin(S.yaw), fyz = -Math.cos(S.yaw);
-    const hF = city.groundH(S.x + fyx * 1.4, S.z + fyz * 1.4), hR = city.groundH(S.x - fyx * 1.4, S.z - fyz * 1.4);
-    const gTarget = (hF + hR) / 2, pTarget = Math.atan2(hF - hR, WHEEL_BASE);
+    const ah = spec.wheelBase / 2;
+    const hF = city.groundH(S.x + fyx * ah, S.z + fyz * ah), hR = city.groundH(S.x - fyx * ah, S.z - fyz * ah);
+    const gTarget = (hF + hR) / 2, pTarget = Math.atan2(hF - hR, spec.wheelBase);
     S.gy += (gTarget - S.gy) * (1 - Math.exp(-dt * 30));
     S.pitch += (pTarget - S.pitch) * (1 - Math.exp(-dt * 20));
     // body micro-vibration (render-only: never feeds back into the physics)
     player.position.set(S.x, S.gy + S.hs * 0.011 * VB.y, S.z);
-    const roll = clamp(-S.vl * 0.012, -0.09, 0.09);
+    const roll = clamp(-S.vl * 0.012 * spec.roll, -0.09 * spec.roll, 0.09 * spec.roll);
     player.rotation.set(S.pitch + S.hs * 0.0042 * VB.p, S.yaw, roll + S.hs * 0.0058 * VB.r);
     player.visible = !(S.invuln > 0 && Math.floor(performance.now() / 70) % 2 === 0 && S.camMode !== 1 && S.camMode !== 2);
   }
@@ -751,8 +760,8 @@ function boot(host: HTMLElement): () => void {
   const eyeW = new THREE.Vector3(), qTmp = new THREE.Quaternion(), pTmp = new THREE.Vector3();
   function updateCamera(dt: number) {
     const cockpitOn = !S.onFoot && S.camMode === 2;
-    cockpit.group.visible = cockpitOn;
-    if (roofMesh) roofMesh.visible = !cockpitOn; // the cabin roof would sit right in front of the windshield header
+    for (const r of rides.values()) r.cockpit.group.visible = r === ride && cockpitOn;
+    if (ride.roof) ride.roof.visible = !cockpitOn; // the cabin roof would sit right in front of the windshield header
     const key = S.onFoot ? (walker.fpv ? 'f1' : 'f3') : 'c' + S.camMode;
     if (key !== camPrev.key) {
       if (camPrev.key) { trans.t = 0; trans.pos.copy(camPrev.pos); trans.quat.copy(camPrev.quat); }
@@ -768,6 +777,7 @@ function boot(host: HTMLElement): () => void {
       player.updateMatrixWorld(true);
       const sh = S.shake * 0.01; // only a crash jolts the view
       eyeW.copy(COCKPIT_EYE);
+      eyeW.y += spec.cockpit.eyeDy; // each car has its own seat height
       eyeW.x += rand(-sh, sh) + S.hs * 0.004 * VB.cx; eyeW.y += rand(-sh, sh) + S.hs * 0.005 * VB.cy;
       player.localToWorld(eyeW);
       camera.position.copy(eyeW);
@@ -788,24 +798,25 @@ function boot(host: HTMLElement): () => void {
       const yawC = hood ? S.yaw : S.camYaw;
       const sn = Math.sin(yawC), cs = Math.cos(yawC);
       const o = camOff[S.camMode], l = lookOff[S.camMode];
+      const oy = o.y + (hood ? spec.hoodDy : S.camMode === 0 ? spec.chaseDy : spec.chaseDy * 0.5), oz = o.z + (hood ? spec.hoodDz : 0);
       const sh = S.shake * 0.35; // (crash jolt only: the speed buzz is the dedicated >120 km/h vibration below)
       const hk = S.hs * (hood ? 0.8 : S.camMode === 3 ? 0.55 : 1);
       // local (ox, oz) -> world: right = (cs, -sn), backward = (sn, cs)
-      let px = S.x + cs * o.x + sn * o.z, pz = S.z - sn * o.x + cs * o.z;
+      let px = S.x + cs * o.x + sn * oz, pz = S.z - sn * o.x + cs * oz;
       if (!hood) {
         for (let k = 1; k <= 8 && camBlocked(px, pz); k++) {
           const t = 1 - k / 8;
-          px = S.x + (cs * o.x + sn * o.z) * t;
-          pz = S.z + (-sn * o.x + cs * o.z) * t;
+          px = S.x + (cs * o.x + sn * oz) * t;
+          pz = S.z + (-sn * o.x + cs * oz) * t;
         }
       }
       camera.position.set(
-        px + rand(-sh, sh) + cs * hk * 0.030 * VB.cx, o.y + S.gy + rand(-sh, sh) * 0.6 + hk * 0.040 * VB.cy, pz + rand(-sh, sh) - sn * hk * 0.030 * VB.cx,
+        px + rand(-sh, sh) + cs * hk * 0.030 * VB.cx, oy + S.gy + rand(-sh, sh) * 0.6 + hk * 0.040 * VB.cy, pz + rand(-sh, sh) - sn * hk * 0.030 * VB.cx,
       );
       const dist = -l.z;
-      camera.lookAt(S.x - sn * dist, l.y + S.gy, S.z - cs * dist);
+      camera.lookAt(S.x - sn * dist, l.y + (oy - o.y) + S.gy, S.z - cs * dist);
       if (hk > 0) { camera.rotateZ(hk * 0.0065 * VB.cr); camera.rotateX(hk * 0.0050 * VB.cp); camera.rotateY(hk * 0.0040 * VB.cw); }
-      targetFov = (hood ? 72 : 60) + (S.speed / MAX_SPEED) * 16;
+      targetFov = (hood ? 72 : 60) + (S.speed / spec.maxSpeed) * 16;
     }
     S.fov += (targetFov - S.fov) * (1 - Math.exp(-dt * (S.onFoot ? 9 : 4)));
     if (Math.abs(camera.fov - S.fov) > 0.01 || camera.near !== near) { camera.fov = S.fov; camera.near = near; camera.updateProjectionMatrix(); }
@@ -826,17 +837,17 @@ function boot(host: HTMLElement): () => void {
 
   /* ------------------------------------------------------------------ HUD + minimap */
   const H = {
-    score: $('score'), best: $('best'), dist: $('dist'), gear: $('gear'), speed: $('speed'), cam: $('camMode'),
+    gauge: $('gauge'), gear: $('gear'), speed: $('speed'), cam: $('camMode'),
     timeLabel: $('timeLabel'), timeMark: $('timeMark'), clock: $('clockLabel'),
     loc: $('locLabel'),
-    cc: $('ccBal'), ccBar: $('ccBar'), ccNext: $('ccNext'), mine: $('mineHint'),
+    cc: $('ccBal'), mine: $('mineHint'), deal: $('dealPrompt'),
   };
   const PHASE_UI: Record<string, [string, string]> = {
     day: ['☀ DAY', '#7dd3fc'], morning: ['🌤 MORNING', '#7dd3fc'], afternoon: ['☀ AFTERNOON', '#fcd34d'], sunset: ['🌇 SUNSET', '#fb923c'], night: ['🌃 NIGHT', '#a78bfa'], dawn: ['🌅 DAWN', '#fcd34d'],
   };
 
-  /* ------------------------------------------------------------------ economy: CC balance, passive income, popups */
-  function ccPop(text: string, kind: 'mine' | 'cruise') {
+  /* ------------------------------------------------------------------ economy: CC balance + popups (CC is earned only by mining crystals) */
+  function ccPop(text: string) {
     const mk = (host: HTMLElement, style: string) => {
       const d = document.createElement('div');
       d.className = 'pop';
@@ -845,35 +856,16 @@ function boot(host: HTMLElement): () => void {
       host.appendChild(d);
       setTimeout(() => d.remove(), 1400);
     };
-    if (kind === 'mine') {
-      mk($('centerPops'), 'color:#ffb3e1;font-size:30px;text-shadow:0 0 16px #ff2fa0,0 0 34px #ff2fa0');
-      mk($('ccPops'), 'color:#ffb3e1;font-size:14px;top:6px');
-    } else mk($('ccPops'), 'color:#fcd34d;font-size:13px;top:6px');
+    mk($('centerPops'), 'color:#ffb3e1;font-size:30px;text-shadow:0 0 16px #ff2fa0,0 0 34px #ff2fa0');
+    mk($('ccPops'), 'color:#ffb3e1;font-size:13px;top:6px');
   }
-  let ccFlash = 0;
   H.cc.textContent = economy.balance.toLocaleString();
   const offEco = economy.subscribe((bal, delta) => {
     H.cc.textContent = bal.toLocaleString();
-    ccFlash = delta > 0 ? 1 : -1;
     H.cc.style.color = delta > 0 ? '#fde68a' : '#fb7185';
     setTimeout(() => { H.cc.style.color = ''; }, 380);
   });
   cleanups.push(offEco);
-  void ccFlash;
-  // passive cruising income: +5 CC for every 30 s spent driving or exploring (standing still does not count)
-  let cruiseT = 0, moveGrace = 0;
-  function updateIncome(dt: number) {
-    if (S.mode !== 'play') return;
-    const moving = S.onFoot ? walker.speed > 0.4 : S.speed > 1.2;
-    moveGrace = moving ? 2.5 : Math.max(0, moveGrace - dt); // short stops (red lights, mining) don't pause the timer
-    if (moveGrace > 0 || (S.onFoot && cave.state.swing >= 0)) cruiseT += dt;
-    if (cruiseT >= CRUISE_PERIOD) {
-      cruiseT -= CRUISE_PERIOD;
-      economy.earn(CRUISE_INCOME, 'cruise');
-      ccPop(`+${CRUISE_INCOME} CC · CRUISING`, 'cruise');
-      sfx(audio, 'coin');
-    }
-  }
 
   // minimap: static city map rendered once, then rotated around the player each frame
   const MM_SC = 0.8;
@@ -958,6 +950,8 @@ function boot(host: HTMLElement): () => void {
       g.stroke();
     }    // Edenfall Galleria mall plot (footprint, atrium, fountain, valet drive, doorways)
     drawMallPlot(g, city.minimap.mall, 1 / MM_SC);
+    // APEX MOTORS dealership (showroom, turntables, delivery bay)
+    drawDealerPlot(g, city.minimap.dealer, 1 / MM_SC);
   }
   const mmCanvas = $('minimap') as HTMLCanvasElement;
   const MM = 184;
@@ -1025,20 +1019,32 @@ function boot(host: HTMLElement): () => void {
       }
       mm.restore();
     }
-    // BONNIE'S PUH: upright label when in range
-    {
-      const c = cave.map;
-      const dx = c.x - act.x, dz = c.z - act.z;
-      const lx = s * (dx * cy - dz * sy), ly = s * (dx * sy + dz * cy);
-      if (Math.hypot(lx, ly) < Rpx - 26 * DPR) {
-        mm.save();
-        mm.shadowBlur = 0; mm.textAlign = 'center'; mm.textBaseline = 'middle';
+    // map pins: upright icon + label when the place is on the radar, otherwise a pin parked on the rim that points the way
+    const pinAt = (wx: number, wz: number, label: string, edge: string, fill: string, text: string, glyph: (x: number, y: number, sz: number) => void) => {
+      const dx = wx - act.x, dz = wz - act.z;
+      let lx = s * (dx * cy - dz * sy), ly = s * (dx * sy + dz * cy);
+      const d = Math.hypot(lx, ly), lim = Rpx - 13 * DPR;
+      mm.save();
+      mm.shadowBlur = 0; mm.textAlign = 'center'; mm.textBaseline = 'middle';
+      if (d < lim - 22 * DPR) {
+        mm.fillStyle = fill; mm.strokeStyle = edge; mm.lineWidth = 1.5 * DPR;
+        mm.beginPath(); mm.arc(Rpx + lx, Rpx + ly - 13 * DPR, 7.5 * DPR, 0, Math.PI * 2); mm.fill(); mm.stroke();
+        glyph(Rpx + lx, Rpx + ly - 13 * DPR, 5.2 * DPR);
         mm.font = `800 ${6.2 * DPR}px Orbitron, sans-serif`;
-        mm.lineJoin = 'round'; mm.lineWidth = 2.6 * DPR; mm.strokeStyle = 'rgba(8,12,24,.95)'; mm.fillStyle = '#ffb3e1';
-        mm.strokeText("BONNIE'S PUH", Rpx + lx, Rpx + ly - 11 * DPR); mm.fillText("BONNIE'S PUH", Rpx + lx, Rpx + ly - 11 * DPR);
-        mm.restore();
+        mm.lineJoin = 'round'; mm.lineWidth = 2.6 * DPR; mm.strokeStyle = 'rgba(8,12,24,.95)'; mm.fillStyle = text;
+        mm.strokeText(label, Rpx + lx, Rpx + ly + 1 * DPR); mm.fillText(label, Rpx + lx, Rpx + ly + 1 * DPR);
+      } else {
+        lx *= lim / d; ly *= lim / d;
+        mm.fillStyle = fill; mm.strokeStyle = edge; mm.lineWidth = 1.5 * DPR;
+        mm.beginPath(); mm.arc(Rpx + lx, Rpx + ly, 8 * DPR, 0, Math.PI * 2); mm.fill(); mm.stroke();
+        glyph(Rpx + lx, Rpx + ly, 5.6 * DPR);
       }
-    }
+      mm.restore();
+    };
+    // APEX MOTORS dealership
+    pinAt(city.minimap.dealer.pin.x, city.minimap.dealer.zF + 8, 'APEX MOTORS', '#ff7a1a', 'rgba(24,10,4,.92)', '#ffc08a', (x, y, sz) => drawCarGlyph(mm, x, y, sz));
+    // BONNIE'S PUH beach crystal cave, exact mouth coordinates (x -480, z 462)
+    pinAt(cave.map.x, cave.map.z, "BONNIE'S PUH", '#ff6ec8', 'rgba(40,6,30,.92)', '#ffb3e1', (x, y, sz) => drawCrystalGlyph(mm, x, y, sz));
     if (S.onFoot) {
       // pedestrians (tiny dots) + where the car is parked
       mm.shadowBlur = 0;
@@ -1091,7 +1097,7 @@ function boot(host: HTMLElement): () => void {
   }
 
   let hudT = 0;
-  let helpFootOn = false, locText = '—', promptOn = false;
+  let gaugeShown = true, locText = '—', promptOn = false;
   const promptEl = $('enterPrompt');
   const COLS = 'ABCDEFG';
   function updateHUD(dt: number) {
@@ -1101,9 +1107,10 @@ function boot(host: HTMLElement): () => void {
     hudT = 0;
     const kmh = S.onFoot ? Math.round(walker.speed * 3.6) : Math.round(Math.abs(S.vf) * 3.6);
     const reversing = !S.onFoot && S.vf < -0.8;
-    const gear = S.onFoot ? 0 : reversing ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
-    H.ccBar.style.width = Math.min(100, (cruiseT / CRUISE_PERIOD) * 100).toFixed(1) + '%';
-    H.ccNext.textContent = `+${CRUISE_INCOME} CC IN ${Math.max(0, Math.ceil(CRUISE_PERIOD - cruiseT))}S`;
+    const gear = S.onFoot ? 0 : reversing ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / spec.gearKmh), 1, 6);
+    // speedometer / gear / cam widget: ONLY in the chase, hood (and far) cameras - hidden in the LHD cockpit and on foot
+    const gaugeOn = !S.onFoot && S.camMode !== 2;
+    if (gaugeOn !== gaugeShown) { gaugeShown = gaugeOn; H.gauge.style.display = gaugeOn ? '' : 'none'; }
     {
       const h = cave.hint();
       if (h) {
@@ -1113,17 +1120,9 @@ function boot(host: HTMLElement): () => void {
         H.mine.style.boxShadow = h.tone === 'mine' ? '0 0 22px rgba(255,47,160,.55)' : '0 0 14px rgba(255,47,160,.2)';
       } else H.mine.style.opacity = '0';
     }
-    H.score.textContent = Math.floor(S.score).toLocaleString();
-    H.best.textContent = Math.max(S.best, Math.floor(S.score)).toLocaleString();
-    H.dist.textContent = (S.dist / 1000).toFixed(1);
     H.gear.textContent = S.onFoot ? 'P' : gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear);
     H.speed.textContent = String(kmh);
     H.cam.textContent = S.onFoot ? (walker.fpv ? 'FOOT 1ST' : 'FOOT 3RD') : CAM_NAMES[S.camMode];
-    if (helpFootOn !== S.onFoot) { // swap the control hints
-      helpFootOn = S.onFoot;
-      $('helpDrive').style.display = S.onFoot ? 'none' : '';
-      $('helpFoot').style.display = S.onFoot ? '' : 'none';
-    }
     const uiPhase = ENV.phase === 'day' ? (mod(time.t, 1) < 0.5 ? 'morning' : 'afternoon') : ENV.phase;
     const [lab, col] = PHASE_UI[uiPhase] || PHASE_UI.day;
     H.clock.textContent = fmtClock(time.t);
@@ -1135,7 +1134,7 @@ function boot(host: HTMLElement): () => void {
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
     const cz = cave.zone(act.x, act.z);
-    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
@@ -1145,7 +1144,7 @@ function boot(host: HTMLElement): () => void {
   function updateWalker(dt: number) {
     if (S.onFoot) {
       if (keys.KeyQ) walker.look(2.0 * dt, 0);
-      if (keys.KeyE) walker.look(-2.0 * dt, 0);
+      if (keys.KeyE && !dealerZone) walker.look(-2.0 * dt, 0);
       walker.update(dt, {
         f: !!(keys.KeyW || keys.ArrowUp), b: !!(keys.KeyS || keys.ArrowDown), l: !!(keys.KeyA || keys.ArrowLeft), r: !!(keys.KeyD || keys.ArrowRight),
         sprint: !!(keys.ShiftLeft || keys.ShiftRight), jump: !!keys.Space,
@@ -1169,7 +1168,7 @@ function boot(host: HTMLElement): () => void {
     if (e.hit) {
       sfx(audio, 'pick');
       setTimeout(() => sfx(audio, 'coin'), 110);
-      ccPop(`+${e.reward} CC`, 'mine');
+      ccPop(`+${e.reward} CC`);
     } else sfx(audio, 'clink');
     if (e.msg) toast(e.msg);
   };
@@ -1179,21 +1178,60 @@ function boot(host: HTMLElement): () => void {
     peds.update(dt, { focus: act, view: viewVec, sigT: S.sigT, playerCar: pedCar, cars: traffic.cars, walker: S.onFoot ? walker : null });
   }
   function gearOf(kmh: number) {
-    return S.vf < -0.8 ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / 50), 1, 6);
+    return S.vf < -0.8 ? -1 : S.speed < 1 ? 0 : clamp(1 + Math.floor(kmh / spec.gearKmh), 1, 6);
   }
   function updateCockpit(dt: number) {
-    if (!cockpit.group.visible) return;
+    if (!ride.cockpit.group.visible) return;
     const kmh = Math.round(Math.abs(S.vf) * 3.6), g = gearOf(kmh);
-    const tgt = g > 0 ? 0.26 + 0.62 * clamp((kmh - (g - 1) * 50) / 50, 0, 1) + S.throttle * 0.07 : 0.14 + S.throttle * (g === 0 ? 0.4 : 0.25);
+    const tgt = g > 0 ? 0.26 + 0.62 * clamp((kmh - (g - 1) * spec.gearKmh) / spec.gearKmh, 0, 1) + S.throttle * 0.07 : 0.14 + S.throttle * (g === 0 ? 0.4 : 0.25);
     S.rpm += (clamp(tgt, 0.12, 1) - S.rpm) * (1 - Math.exp(-dt * 9));
-    cockpit.update(dt, {
+    ride.cockpit.update(dt, {
       kmh, rpm: S.rpm, gear: g === -1 ? 'R' : g === 0 ? 'N' : String(g), steerN: S.steerN, glow: ENV.glow,
       phase: ENV.phase.toUpperCase(), loc: locText.split(' · ')[0], heading: act.yaw,
       music: musicPlayer.syncView(), spectrum: (n, o) => musicPlayer.bars(n, o),
     });
   }
+  /* ---- APEX MOTORS: desk / display cars (E) and the delivery bay */
+  let dealerZone: DealerZone | null = null, dealerKey = '';
+  function openDealer() {
+    for (const k in keys) keys[k] = false;
+    bridge.ui.openDealer?.();
+  }
+  function equipCar(id: string): boolean {
+    const cid = id as CarId;
+    if (S.mode !== 'play' || !(cid in CARS) || !garage.owns(cid)) return false;
+    garage.setEquipped(cid);
+    setRide(cid);
+    const b = DEALER.bay;
+    // hand the keys over: the car appears in the delivery bay, nose towards the avenue, and the driver is already inside
+    Object.assign(S, { x: b.x, z: b.z, yaw: b.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0 });
+    S.gy = city.groundH(b.x, b.z); S.pitch = 0;
+    S.camYaw = S.yaw;
+    walker.despawn();
+    S.onFoot = false;
+    dealerZone = null;
+    toast(`${spec.name.toUpperCase()} · DELIVERED TO THE BAY · ${topKmh(cid)} KM/H TOP SPEED`);
+    sfx(audio, 'coin');
+    return true;
+  }
+  bridge.ui.equip = equipCar;
+  cleanups.push(() => { bridge.ui.equip = null; bridge.ui.openDealer = null; });
   function updatePrompt() {
-    const on = S.mode === 'play' && S.onFoot && doorDist() < 3.0;
+    // dealership interaction zone (only while walking)
+    dealerZone = S.mode === 'play' && S.onFoot ? city.dealer.zoneAt(walker.x, walker.z) : null;
+    const dk = dealerZone ? (dealerZone.kind === 'desk' ? 'desk' : dealerZone.car) : '';
+    if (dk !== dealerKey) {
+      dealerKey = dk ?? '';
+      if (dealerZone) {
+        const c = dealerZone.car ? CARS[dealerZone.car] : null;
+        H.deal.innerHTML = '<span>' + (c
+          ? `Press <b style="color:#ffb020">[E]</b> · ${c.name} · <b style="color:#ff7ac8">${c.price} CC</b>`
+          : 'Press <b style="color:#ffb020">[E]</b> · Talk to the owner · <b style="color:#ff7ac8">APEX MOTORS</b>') + '</span>';
+      }
+      H.deal.style.opacity = dealerZone ? '1' : '0';
+      H.deal.style.transform = dealerZone ? 'translate(-50%,0)' : 'translate(-50%,8px)';
+    }
+    const on = S.mode === 'play' && S.onFoot && doorDist() < 3.0 && !dealerZone;
     if (on !== promptOn) {
       promptOn = on;
       promptEl.style.opacity = on ? '1' : '0';
@@ -1204,7 +1242,6 @@ function boot(host: HTMLElement): () => void {
 
   /* ------------------------------------------------------------------ main loop */
   traffic.reset(S);
-  H.best.textContent = S.best.toLocaleString();
   let last = performance.now();
   let raf = 0;
   const frame = (now: number) => {
@@ -1226,7 +1263,6 @@ function boot(host: HTMLElement): () => void {
     updatePlayer(dt);
     updateEffects(dt);
     updateWalker(dt);
-    updateIncome(dt);
     updatePeds(dt);
     updateTraffic(dt);
     updateWorld();
@@ -1241,7 +1277,7 @@ function boot(host: HTMLElement): () => void {
     if (info)
       updateAudio(audio, {
         throttle: S.throttle, gear: info.gear, kmh: info.kmh, playing: S.mode === 'play' && !S.onFoot,
-        speed: S.speed, maxSpeed: MAX_SPEED, skid: Math.max(S.skid, driftAmt * 0.9),
+        speed: S.speed, maxSpeed: spec.maxSpeed, skid: Math.max(S.skid, driftAmt * 0.9), gearKmh: spec.gearKmh, voice: spec.engine,
       });
     renderer.shadowMap.needsUpdate = true;
     composer.render();

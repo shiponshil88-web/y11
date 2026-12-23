@@ -21,6 +21,19 @@ export const COCKPIT_TARGET = new THREE.Vector3(-0.36, 1.02, -10.0);
 export const COCKPIT_FOV = 68;
 export const WHEEL_X = -0.36;
 
+/** per-car LHD interior styling (the default is the stock sports sedan's black leather / cyan cluster) */
+export interface CockpitStyle {
+  eyeDy: number; // driver's eye height relative to the stock sedan (the whole interior is lifted / lowered by this)
+  leather: string; stitch: string; // dash / door leather base colour + stitching
+  trim: number; // metal trim colour
+  gauge: [string, string, string]; // cluster arc colours: normal / amber zone / redline
+  rpmMax: number; // labelled tacho range (x1000 rpm)
+  open?: boolean; // convertible: no headliner / roof header
+  flatTop?: boolean; // racing wheel (flat top and bottom)
+  wheelAccent?: number; // colour of the wheel's centre-mark / bottom spoke
+}
+export const STOCK_COCKPIT: CockpitStyle = { eyeDy: 0, leather: '#0b0e14', stitch: 'rgba(120,130,150,.5)', trim: 0x9aa3b2, gauge: ['#2bc6dc', '#e9a21f', '#ea3a4c'], rpmMax: 8 };
+
 export interface CockpitState {
   kmh: number; rpm: number; gear: string; steerN: number; glow: number; phase: string; loc: string; heading: number;
   /** live snapshot of the music player + a spectrum getter for the dashboard visualizer */
@@ -48,9 +61,9 @@ function carbonTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = SRGB; t.anisotropy = 4;
   return t;
 }
-function leatherTexture(stitch: boolean) {
+function leatherTexture(stitch: boolean, base = '#0b0e14', stitchCol = 'rgba(120,130,150,.5)') {
   const c = makeCanvas(128, 128), g = c.getContext('2d')!;
-  g.fillStyle = '#0b0e14'; g.fillRect(0, 0, 128, 128); // matte black leather
+  g.fillStyle = base; g.fillRect(0, 0, 128, 128); // matte leather
   const img = g.getImageData(0, 0, 128, 128);
   for (let i = 0; i < img.data.length; i += 4) {
     const n = (Math.random() - 0.5) * 9;
@@ -58,7 +71,7 @@ function leatherTexture(stitch: boolean) {
   }
   g.putImageData(img, 0, 0);
   if (stitch) {
-    g.strokeStyle = 'rgba(120,130,150,.5)'; g.lineWidth = 1.4; g.setLineDash([6, 4]);
+    g.strokeStyle = stitchCol; g.lineWidth = 1.4; g.setLineDash([6, 4]);
     g.beginPath(); g.moveTo(0, 16); g.lineTo(128, 16); g.moveTo(0, 112); g.lineTo(128, 112); g.stroke();
   }
   const t = new THREE.CanvasTexture(c);
@@ -75,7 +88,7 @@ function span(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
   return _d.length();
 }
 
-export function buildCockpit(): Cockpit {
+export function buildCockpit(style: CockpitStyle = STOCK_COCKPIT): Cockpit {
   const group = new THREE.Group();
   group.visible = false;
   const lit: THREE.MeshStandardMaterial[] = []; // interior materials that get a faint self-glow at night
@@ -100,13 +113,13 @@ export function buildCockpit(): Cockpit {
   };
   const carbonT = carbonTexture(); carbonT.repeat.set(3, 2);
   const carbon = std({ color: 0xffffff, map: carbonT, roughness: 0.8, metalness: 0.15 });
-  const leatherT = leatherTexture(true); leatherT.repeat.set(3, 1);
-  const leatherT2 = leatherTexture(true); leatherT2.repeat.set(2, 1);
+  const leatherT = leatherTexture(true, style.leather, style.stitch); leatherT.repeat.set(3, 1);
+  const leatherT2 = leatherTexture(true, style.leather, style.stitch); leatherT2.repeat.set(2, 1);
   const leather = std({ color: 0xffffff, map: leatherT, roughness: 0.88, metalness: 0 }); // dashboard: low-sheen black leather
   const doorLeather = std({ color: 0xffffff, map: leatherT2, roughness: 0.85 });
   const alcantara = std({ color: INTERIOR, roughness: 0.9 }); // roof lining
   alcantara.emissive.set(0x151a26);
-  const trim = std({ color: 0x9aa3b2, roughness: 0.28, metalness: 0.95 }); trim.emissive.set(0x0c0f15); // silver
+  const trim = std({ color: style.trim, roughness: 0.28, metalness: 0.95 }); trim.emissive.set(0x0c0f15); // silver
   const pillarMat = std({ color: 0x2c313a, roughness: 0.7, metalness: 0.15 }); // dark grey A-pillars
   const plastic = std({ color: INTERIOR, roughness: 0.85, metalness: 0.05 });
   const carpet = std({ color: 0x05070a, roughness: 1 });
@@ -126,8 +139,10 @@ export function buildCockpit(): Cockpit {
 
   /* ------------------------------------------------------------ shell: floor, headliner, A-pillars, header */
   box(1.62, 0.02, 2.4, carpet, 0, 0.4, 0.1);
-  box(1.56, 0.02, 2.0, alcantara, 0, 1.318, 0.5); // headliner (roof lining, y 1.31)
-  rbox(1.6, 0.032, 0.08, 0.01, alcantara, 0, 1.304, -0.5); // windshield header rail, behind the glass edge
+  if (!style.open) {
+    box(1.56, 0.02, 2.0, alcantara, 0, 1.318, 0.5); // headliner (roof lining, y 1.31)
+    rbox(1.6, 0.032, 0.08, 0.01, alcantara, 0, 1.304, -0.5); // windshield header rail, behind the glass edge
+  }
 
   for (const s of [-1, 1]) { // thin dark-grey A-pillars on the far left / right edge of the windshield
     const a = new THREE.Vector3(s * 0.86, 0.8, -1.07), b = new THREE.Vector3(s * 0.775, 1.29, -0.49);
@@ -200,9 +215,9 @@ export function buildCockpit(): Cockpit {
     g.lineCap = 'butt'; g.lineWidth = 14; g.strokeStyle = '#13212d'; arc(g, 108, 0, 1); // empty track
     const RED = 0.86, AMB = 0.68;
     const seg = (a: number, b: number, col: string) => { if (b > a) { g.strokeStyle = col; arc(g, 108, a, b); } };
-    seg(0, Math.min(f, AMB), '#2bc6dc');
-    seg(AMB, Math.min(f, RED), '#e9a21f');
-    seg(RED, f, '#ea3a4c');
+    seg(0, Math.min(f, AMB), style.gauge[0]);
+    seg(AMB, Math.min(f, RED), style.gauge[1]);
+    seg(RED, f, style.gauge[2]);
     g.strokeStyle = 'rgba(234,58,76,.28)'; arc(g, 108, Math.max(f, RED), 1); // dim redline zone
     // ticks + RPM labels
     g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -213,15 +228,15 @@ export function buildCockpit(): Cockpit {
       g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
     }
     g.font = '700 15px Orbitron, monospace';
-    for (let i = 0; i <= 8; i++) {
-      const [x, y] = polar(70, i / 8);
-      g.fillStyle = i / 8 >= RED ? '#f0707c' : '#b6e4ec';
+    for (let i = 0; i <= style.rpmMax; i++) {
+      const [x, y] = polar(70, i / style.rpmMax);
+      g.fillStyle = i / style.rpmMax >= RED ? '#f0707c' : '#b6e4ec';
       g.fillText(String(i), x, y);
     }
     // speed read-out
     g.fillStyle = '#e3eef4'; g.font = '900 64px Orbitron, monospace'; g.fillText(String(kmh), GC, 118);
     g.fillStyle = '#6fc4d4'; g.font = '700 15px Orbitron, monospace'; g.fillText('KM/H', GC, 158);
-    g.fillStyle = '#e9a21f'; g.font = '900 34px Orbitron, monospace'; g.fillText(gear, GC, 214);
+    g.fillStyle = style.gauge[1]; g.font = '900 34px Orbitron, monospace'; g.fillText(gear, GC, 214);
     gaugeTex.needsUpdate = true;
   }
 
@@ -237,7 +252,7 @@ export function buildCockpit(): Cockpit {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i < 56; i++) { // flat-bottomed ring
     const a = (i / 56) * Math.PI * 2;
-    pts.push(new THREE.Vector3(Math.cos(a) * R, Math.max(Math.sin(a) * R, -0.76 * R), 0));
+    pts.push(new THREE.Vector3(Math.cos(a) * R, Math.min(Math.max(Math.sin(a) * R, -0.76 * R), style.flatTop ? 0.8 * R : R), 0));
   }
   const rimGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 96, 0.0185, 12, true);
   const wheelLeather = dim(new THREE.MeshStandardMaterial({ color: INTERIOR, roughness: 0.9, metalness: 0, emissive: 0x121722, emissiveIntensity: 0.25 }));
@@ -253,7 +268,7 @@ export function buildCockpit(): Cockpit {
     sp.rotation.z = s * 0.1;
     box(0.04, 0.005, 0.004, trim, s * 0.115, -0.024, 0.008, spin).rotation.z = s * 0.1; // silver accent at the spoke end
   }
-  const bottomSpoke = rbox(0.046, 0.1, 0.014, 0.008, trim, 0, -0.088, 0, spin); // silver bottom spoke
+  const bottomSpoke = rbox(0.046, 0.1, 0.014, 0.008, style.wheelAccent ? std({ color: style.wheelAccent, roughness: 0.4, metalness: 0.3 }) : trim, 0, -0.088, 0, spin); // silver bottom spoke
   bottomSpoke.name = 'bottomSpoke';
   box(0.02, 0.07, 0.004, plastic, 0, -0.092, 0.009, spin);
   const col = add(new THREE.CylinderGeometry(0.044, 0.054, 0.22, 20), plastic, 0, -0.03, -0.12, tilt); // column shroud
@@ -485,5 +500,6 @@ export function buildCockpit(): Cockpit {
   drawGauge(0, 0.14, 'N');
   drawClock();
   drawMusic(0.001, { title: '', ext: '', index: 0, count: 0, playing: false, pos: 0, dur: 0 }, (n, o) => o.fill(0, 0, n));
+  group.position.y = style.eyeDy; // applied last: the lookAt() calls above work in the un-shifted frame
   return { group, update };
 }

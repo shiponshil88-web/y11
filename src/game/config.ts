@@ -119,3 +119,21 @@ export const MALL = {
 };
 /** inside the mall building, its entrance vestibules or the front plaza (used for the location read-out) */
 export const inMall = (x: number, z: number) => x > MALL.x0 - 6 && x < MALL.x1 + 6 && z > MALL.plazaZ0 - 2 && z < MALL.z1 + 2;
+
+/* ------------------------------------------------------------------ APEX MOTORS (luxury car dealership)
+ * Block (1,1) = the north-west quadrant of the central junction. The glass showroom faces SOUTH onto the central east-west avenue (z = 0),
+ * with a wide forecourt in front of it (the delivery bay lives there) and open sidewalk / lawn behind. */
+export const DEALER = {
+  name: 'APEX MOTORS',
+  bi: 1, bj: 1,
+  cx: -100, cz: -100, // block centre
+  x0: -146, x1: -54, // showroom footprint
+  zF: -62, zB: -108, // front glass wall (avenue side) .. back wall
+  door: { x: -100, w: 16 }, // wide open entrance in the front wall
+  bay: { x: -128, z: -36, yaw: Math.PI }, // delivery bay in the forecourt: cars are handed over here, nose towards the avenue
+  desk: { x: -72, z: -76 }, // sales desk (the owner sits on its north side)
+  pads: [{ x: -128, z: -92 }, { x: -100, z: -92 }, { x: -72, z: -92 }] as { x: number; z: number }[],
+  padR: 3.9,
+};
+/** inside the showroom, its canopy or the forecourt (used for the location read-out) */
+export const inDealer = (x: number, z: number) => x > DEALER.x0 - 6 && x < DEALER.x1 + 6 && z > DEALER.zB - 2 && z < DEALER.zF + 14;

@@ -11,6 +11,8 @@ export interface MapData {
   ringIn: number; pitch: number; nodes: number;
   /** Edenfall Galleria luxury mall (minimap + full map) */
   mall?: MallMapData;
+  /** APEX MOTORS luxury car dealership (minimap + full map) */
+  dealer?: DealerMapData;
   /** Bonnie's Puh cave entrance (map pin) */
   cave?: { x: number; z: number; name: string };
   /** west beach + ocean (map only) */
@@ -27,6 +29,13 @@ export interface MallMapData {
   doors: { x: number; z: number; w: number; side: 'front' | 'side' }[];
   units: [number, number, number, number][]; // shop blocks (x0, x1, z0, z1)
 }
+export interface DealerMapData {
+  name: string; x0: number; x1: number; zF: number; zB: number;
+  door: { x: number; w: number }; bay: { x: number; z: number };
+  pads: { x: number; z: number }[]; desk: { x: number; z: number };
+  /** centre of the showroom: where the map pin sits */
+  pin: { x: number; z: number };
+}
 export interface MapCar { x: number; z: number; yaw: number; truck: boolean; slipping: boolean; alive: boolean }
 export const bridge = {
   playing: false, // true once the title screen has been dismissed
@@ -38,4 +47,10 @@ export const bridge = {
   car: { x: 0, z: 0, yaw: 0 },
   cars: [] as readonly MapCar[],
   peds: [] as readonly { x: number; z: number }[],
+  /** React <-> engine hooks for the dealership overlay */
+  ui: {
+    openDealer: null as null | (() => void),
+    /** equip + drive a car from the garage: spawns it in the dealership's delivery bay (set by the engine) */
+    equip: null as null | ((id: string) => boolean),
+  },
 };

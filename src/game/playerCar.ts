@@ -22,10 +22,10 @@ export interface CarMats {
   shadow: THREE.Material;
 }
 
-type Pt = [number, number];
+export type Pt = [number, number];
 
 /* ------------------------------------------------------------------ smooth scalar curves along z */
-function sampler(keys: number[][]) {
+export function sampler(keys: number[][]) {
   const n = keys.length, m = keys[0].length - 1;
   const tan = keys.map((_, i) => {
     const a = keys[Math.max(0, i - 1)], b = keys[Math.min(n - 1, i + 1)];
@@ -44,8 +44,8 @@ function sampler(keys: number[][]) {
 }
 
 /* ------------------------------------------------------------------ lofting */
-interface Station { z: number; pts: Pt[] }
-function loft(st: Station[], closed: boolean, caps: boolean) {
+export interface Station { z: number; pts: Pt[] }
+export function loft(st: Station[], closed: boolean, caps: boolean) {
   const n = st[0].pts.length, pos: number[] = [], idx: number[] = [];
   for (const s of st) for (const [x, y] of s.pts) pos.push(x, y, s.z);
   const segs = closed ? n : n - 1;
@@ -75,10 +75,10 @@ function loft(st: Station[], closed: boolean, caps: boolean) {
 }
 
 /** half cross-section (bottom centre -> up the side -> top centre) in unit space: [x / halfWidth, (y - bottom) / height] */
-const HULL: Pt[] = [[0, 0], [0.7, 0], [0.93, 0.1], [1.0, 0.3], [0.995, 0.62], [0.94, 0.9], [0.66, 0.985], [0, 1]];
-const GLASS: Pt[] = [[0, 0], [0.92, 0], [1.0, 0.06], [0.975, 0.4], [0.87, 0.78], [0.6, 0.965], [0, 1]];
+export const HULL: Pt[] = [[0, 0], [0.7, 0], [0.93, 0.1], [1.0, 0.3], [0.995, 0.62], [0.94, 0.9], [0.66, 0.985], [0, 1]];
+export const GLASS: Pt[] = [[0, 0], [0.92, 0], [1.0, 0.06], [0.975, 0.4], [0.87, 0.78], [0.6, 0.965], [0, 1]];
 
-function ringHalf(prof: Pt[], w: number, yb: number, yt: number, dip: number): Pt[] {
+export function ringHalf(prof: Pt[], w: number, yb: number, yt: number, dip: number): Pt[] {
   const h = yt - yb, last = prof.length - 1;
   return prof.map(([fx, fy], i) => {
     let y = yb + fy * h;
@@ -86,12 +86,12 @@ function ringHalf(prof: Pt[], w: number, yb: number, yt: number, dip: number): P
     return [fx * w, y] as Pt;
   });
 }
-function ring(prof: Pt[], w: number, yb: number, yt: number, dip = 0): Pt[] {
+export function ring(prof: Pt[], w: number, yb: number, yt: number, dip = 0): Pt[] {
   const right = ringHalf(prof, w, yb, yt, dip);
   const left = right.slice(1, -1).reverse().map(([x, y]) => [-x, y] as Pt);
   return [...right, ...left];
 }
-const zs = (a: number, b: number, step: number) => {
+export const zs = (a: number, b: number, step: number) => {
   const n = Math.max(2, Math.ceil((b - a) / step) + 1);
   return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
 };
