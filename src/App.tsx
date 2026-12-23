@@ -245,7 +245,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 7 × 7 AVENUE GRID</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -312,7 +312,6 @@ export default function App() {
     <>
       <div ref={host} className="fixed inset-0" />
       <div id="vignette" />
-      <div id="flash" />
 
       {/* HUD */}
       <div id="hud" className="hud fixed inset-0 pointer-events-none select-none text-cyan-50">
@@ -374,16 +373,6 @@ export default function App() {
 
         {/* toast */}
         <div id="toast" className="absolute top-20 left-1/2 -translate-x-1/2 text-sm sm:text-base text-white glass px-5 py-2 opacity-0">—</div>
-
-        {/* combo */}
-        <div className="absolute top-[22%] left-1/2 -translate-x-1/2 text-center">
-          <div className="text-[10px] opacity-70">NEAR-MISS COMBO</div>
-          <div id="combo" className="text-4xl sm:text-5xl font-black text-fuchsia-400" style={{ textShadow: '0 0 18px rgba(255,43,214,.7)' }}>x0</div>
-          <div className="mt-1 h-1 w-40 mx-auto bg-slate-700/50 rounded overflow-hidden">
-            <div id="comboBar" className="h-full bg-fuchsia-400" style={{ width: '0%' }} />
-          </div>
-          <div id="popups" className="relative h-0" />
-        </div>
 
         {/* bottom-left gauge */}
         <div className="absolute bottom-5 left-4 sm:bottom-6 sm:left-6 glass px-5 py-3 flex items-end gap-5">

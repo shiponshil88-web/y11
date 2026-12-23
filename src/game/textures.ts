@@ -207,3 +207,59 @@ function buildSkyEnv(renderer: THREE.WebGLRenderer): THREE.Texture {
   tex.dispose();
   return rt.texture;
 }
+
+/* ------------------------------------------------------------------ procedural asphalt */
+/** One tile covers ASPHALT_TILE metres in both directions and is centred on an avenue axis, so the pattern
+ *  lines up with every avenue (avenues are 200 m apart; the in-between repeats lie under the sidewalk slabs). */
+export const ASPHALT_TILE = 100;
+export function asphaltTex(): THREE.Texture {
+  const S = 2048, ppm = S / ASPHALT_TILE; // ~20 px per metre
+  const c = makeCanvas(S, S), g = c.getContext('2d')!;
+  const img = g.createImageData(S, S), d = img.data;
+  const r = mulberry32(424242);
+  // tyre-wear tracks: soft dark/smooth ribbons under each wheel of every lane (centred on the avenue axis)
+  const LANES = [3.8, 7.4, 11.0];
+  const track = new Float32Array(S); // 0..1 wear for a 1-D cross-section (distance from the axis)
+  for (let i = 0; i < S; i++) {
+    const off = Math.abs((i + 0.5) / ppm - ASPHALT_TILE / 2);
+    let w = 0;
+    for (const lc of LANES) for (const dx of [-0.92, 0.92]) {
+      const q = (off - (lc + dx)) / 0.42;
+      w += Math.exp(-q * q);
+    }
+    track[i] = Math.min(1, w);
+  }
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const wear = Math.min(1, track[x] + track[y]);
+      // dark charcoal base with low-frequency mottling + per-pixel noise
+      let v = 30 + (r() - 0.5) * 11 + Math.sin(x * 0.013 + Math.sin(y * 0.021) * 2) * 2.2 + Math.sin(y * 0.017 + x * 0.004) * 1.8;
+      v -= wear * 7; // worn tracks are darker & more polished
+      const k = r();
+      if (k > 0.985) v += 38 + r() * 46 * (1 - wear * 0.6); // fine pale aggregate speckles
+      else if (k < 0.012) v -= 14; // pits
+      const i = (y * S + x) * 4;
+      d[i] = v; d[i + 1] = v + 1.5; d[i + 2] = v + 5;
+      d[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // hairline cracks + a few tar patches
+  g.lineCap = 'round';
+  for (let k = 0; k < 60; k++) {
+    let px = r() * S, py = r() * S;
+    g.strokeStyle = `rgba(6,7,10,${0.35 + r() * 0.3})`; g.lineWidth = 1 + r() * 1.2;
+    g.beginPath(); g.moveTo(px, py);
+    for (let s = 0; s < 6; s++) { px += (r() - 0.5) * 60; py += (r() - 0.5) * 60; g.lineTo(px, py); }
+    g.stroke();
+  }
+  for (let k = 0; k < 14; k++) {
+    g.fillStyle = `rgba(8,9,13,${0.18 + r() * 0.16})`;
+    g.beginPath(); g.ellipse(r() * S, r() * S, 30 + r() * 80, 14 + r() * 40, r() * 3, 0, Math.PI * 2); g.fill();
+  }
+  const t = srgb(new THREE.CanvasTexture(c));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 16;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  return t;
+}

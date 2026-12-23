@@ -2,11 +2,12 @@
  * City layout (units = metres). Right-side traffic: cars keep to the RIGHT of their direction of travel.
  *
  * World axes: +x = East, -z = North.  Car models face -z.
- * 7 x 7 avenue lines  ->  6 x 6 mega-blocks (plus a fringe ring of towers around the city).
+ * 5 x 5 avenue lines  ->  4 x 4 mega-blocks = 16 plots (plus a fringe ring of towers around the city).
  */
 export const P = 200; // avenue pitch (node spacing)
-export const NODES = 7; // avenue lines 0..6
-export const NBLK = 6; // mega-blocks per side
+export const NODES = 5; // avenue lines 0..4
+export const NBLK = 4; // mega-blocks per side (4 x 4 = 16 plots)
+export const CEN = (NODES - 1) / 2; // index of the central avenue line
 export const W = 13; // half-width of an avenue (3 lanes + median + shoulder)
 export const MED_HW = 2.0; // half-width of raised centre median
 export const LANE_W = 3.6;
@@ -16,8 +17,8 @@ export const SLIP_W = 3.8; // slip road width
 export const CURB_H = 0.12; // low, drivable kerb (see RAMP_W: every kerb is a smooth bevel ramp)
 export const RAMP_W = 0.6; // horizontal run of the kerb bevel ramp
 export const SETBACK = 7; // sidewalk depth before building footprints
-export const HALF = ((NODES - 1) / 2) * P; // 600
-export const RING_IN = HALF + W; // 613
+export const HALF = ((NODES - 1) / 2) * P; // 400
+export const RING_IN = HALF + W; // 413
 export const RING_OUT = RING_IN + 110;
 export const STOP_D = 20.3; // stop line distance from node centre
 export const MEDIAN_PIECES: [number, number][] = [
@@ -25,8 +26,8 @@ export const MEDIAN_PIECES: [number, number][] = [
   [108, 174],
 ];
 
-export const nodeX = (i: number) => (i - 3) * P;
-export const nodeZ = (j: number) => (j - 3) * P;
+export const nodeX = (i: number) => (i - CEN) * P;
+export const nodeZ = (j: number) => (j - CEN) * P;
 export const nodeOK = (i: number, j: number) => i >= 0 && i < NODES && j >= 0 && j < NODES;
 export const blockOK = (i: number, j: number) => i >= 0 && i < NBLK && j >= 0 && j < NBLK;
 

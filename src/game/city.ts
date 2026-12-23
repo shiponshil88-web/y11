@@ -10,9 +10,10 @@ import {
 } from './geom';
 import {
   FACADE_VARIANTS, FACADE_TILE_H, FACADE_TILE_W, makeFacadeMaterial, makeSignMaterials, SIGNS, sidewalkTex,
-  helipadTex, makeSkyEnv,
+  helipadTex, makeSkyEnv, asphaltTex, ASPHALT_TILE,
 } from './textures';
 import { glowTex } from './shared';
+import { makeLedSet, WRAP_TILE_W, WRAP_H, type LedKind } from './billboards';
 
 export interface Obstacle {
   minx: number; maxx: number; minz: number; maxz: number;
@@ -34,6 +35,8 @@ export interface City {
   padMat: THREE.MeshStandardMaterial;
   padLightMat: THREE.MeshStandardMaterial;
   setSignals: (ns: number, ew: number) => void;
+  /** animates the LED billboards / wrap-around screens (t = seconds, neon = current night-glow level) */
+  updateLed: (t: number, neon: number) => void;
   minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][] };
 }
 
@@ -74,8 +77,15 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   root.add(ground);
 
   // dry, matte dark-charcoal asphalt: no reflections, no glare
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#181c24', roughness: 0.88, metalness: 0.05 });
-  const road = new THREE.Mesh(new THREE.PlaneGeometry((RING_IN + 2) * 2, (RING_IN + 2) * 2), roadMat);
+  // grain + aggregate speckles + tyre-wear tracks, used for colour and for micro-relief
+  const asphalt = asphaltTex();
+  const roadSize = (RING_IN + 2) * 2;
+  asphalt.repeat.set(roadSize / ASPHALT_TILE, roadSize / ASPHALT_TILE);
+  asphalt.offset.set(0.5 - asphalt.repeat.x / 2, 0.5 - asphalt.repeat.y / 2); // tile centre (= avenue axis) on every avenue
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: asphalt, bumpMap: asphalt, bumpScale: 0.04, roughness: 0.9, metalness: 0.02,
+  });
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(roadSize, roadSize), roadMat);
   road.rotation.x = -Math.PI / 2;
   road.receiveShadow = true;
   root.add(road);
@@ -86,7 +96,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const medianMat = new THREE.MeshStandardMaterial({ color: 0x33423b, roughness: 0.95 });
 
   const HB = P / 2 - W; // block half-size
-  const parkSet = new Set(['3,2', '1,4', '4,4', '0,1']);
+  const parkSet = new Set(['1,2', '2,1']);
   const slabGeos: THREE.BufferGeometry[] = [];
   const parkGeos: THREE.BufferGeometry[] = [];
   const blocks: Pt[][] = [];
@@ -461,10 +471,88 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     }
   };
 
-  function makeBuilding(cx: number, cz: number, w: number, d: number, H: number) {
+  /* ------------------------------------------------------------------ Times Square / Shibuya LED screens */
+  const led = makeLedSet();
+  const ledGeos: THREE.BufferGeometry[][] = led.all.map(() => []);
+  const ledFrameGeos: THREE.BufferGeometry[] = [];
+  const ledPick = (kind: LedKind) => rpick(rng, led.byKind[kind]);
+
+  /** a flat LED panel on one wall face (0 = +z, 1 = +x, 2 = -z, 3 = -x) with a dark steel frame behind it */
+  const ledPanel = (cx: number, cz: number, w: number, d: number, face: number, along: number, y: number, bw: number, bh: number, mi: number) => {
+    const off = 0.9;
+    const g = new THREE.PlaneGeometry(bw, bh);
+    if (face === 0) { g.translate(cx + along, y, cz + d / 2 + off); ledFrameGeos.push(boxG(bw + 1.2, bh + 1.2, 0.8, cx + along, y, cz + d / 2 + off - 0.45)); }
+    else if (face === 1) { g.rotateY(Math.PI / 2); g.translate(cx + w / 2 + off, y, cz + along); ledFrameGeos.push(boxG(0.8, bh + 1.2, bw + 1.2, cx + w / 2 + off - 0.45, y, cz + along)); }
+    else if (face === 2) { g.rotateY(Math.PI); g.translate(cx + along, y, cz - d / 2 - off); ledFrameGeos.push(boxG(bw + 1.2, bh + 1.2, 0.8, cx + along, y, cz - d / 2 - off + 0.45)); }
+    else { g.rotateY(-Math.PI / 2); g.translate(cx - w / 2 - off, y, cz + along); ledFrameGeos.push(boxG(0.8, bh + 1.2, bw + 1.2, cx - w / 2 - off + 0.45, y, cz + along)); }
+    ledGeos[mi].push(g);
+  };
+
+  /** scrolling ticker screen wrapped round all four sides of a tower */
+  const ledWrap = (cx: number, cz: number, w: number, d: number, y: number) => {
+    const mi = ledPick('wrap'), off = 0.35;
+    for (let face = 0; face < 4; face++) {
+      const fw = (face % 2 === 0 ? w : d) + 1.0;
+      const g = new THREE.PlaneGeometry(fw, WRAP_H);
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      const u0 = rng();
+      for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * (fw / WRAP_TILE_W) + u0);
+      if (face === 0) g.translate(cx, y, cz + d / 2 + off);
+      else if (face === 1) { g.rotateY(Math.PI / 2); g.translate(cx + w / 2 + off, y, cz); }
+      else if (face === 2) { g.rotateY(Math.PI); g.translate(cx, y, cz - d / 2 - off); }
+      else { g.rotateY(-Math.PI / 2); g.translate(cx - w / 2 - off, y, cz); }
+      ledGeos[mi].push(g);
+    }
+    ledFrameGeos.push(boxG(w + 0.7, 0.5, d + 0.7, cx, y + WRAP_H / 2 + 0.25, cz), boxG(w + 0.7, 0.5, d + 0.7, cx, y - WRAP_H / 2 - 0.25, cz));
+  };
+
+  /** huge double-sided billboard standing on the roof, angled towards the junction (sx, sz) */
+  const ledRoofBoard = (cx: number, cz: number, w: number, d: number, H: number, sx: number, sz: number) => {
+    const bw = Math.min(Math.min(w, d) * 0.85, 34), bh = bw * 0.5;
+    if (bw < 12) return;
+    const px = cx + sx * Math.max(0, w / 2 - bw * 0.3), pz = cz + sz * Math.max(0, d / 2 - bw * 0.3);
+    const th = Math.atan2(sx, sz), nx = Math.sin(th), nz = Math.cos(th), y = H + 7 + bh / 2;
+    const fr = new THREE.BoxGeometry(bw + 1.4, bh + 1.4, 0.9); fr.rotateY(th); fr.translate(px, y, pz); ledFrameGeos.push(fr);
+    for (const s of [-1, 1]) {
+      const leg = new THREE.BoxGeometry(1.1, 8, 1.1); leg.translate(px + nz * bw * 0.32 * s, H + 3.5, pz - nx * bw * 0.32 * s); ledFrameGeos.push(leg);
+    }
+    for (const s of [1, -1]) {
+      const g = new THREE.PlaneGeometry(bw, bh);
+      g.rotateY(th + (s > 0 ? 0 : Math.PI)); g.translate(px + nx * 0.55 * s, y, pz + nz * 0.55 * s);
+      ledGeos[ledPick('wide')].push(g);
+    }
+  };
+
+  /** the full Times Square treatment for a corner tower facing the junction at (sx, sz) */
+  const ledFacade = (cx: number, cz: number, w: number, d: number, H: number, sx: number, sz: number) => {
+    const fx = sx > 0 ? 1 : 3, fz = sz > 0 ? 0 : 2;
+    ledWrap(cx, cz, w, d, 7.5); // street-level ticker
+    if (H > 70) ledWrap(cx, cz, w, d, H * 0.64 + 4); // upper ticker
+    const zoneTop = H * 0.6;
+    // east/west face: giant landscape screens stacked towards the junction end
+    const bwA = Math.min(d * 0.9, 40), bhA = bwA * 0.5;
+    if (bwA >= 12) {
+      const along = sz * Math.max(0, d / 2 - bwA / 2 - 1);
+      let y = 15 + bhA / 2;
+      for (let k = 0; k < 2 && y + bhA / 2 < zoneTop; k++) {
+        ledPanel(cx, cz, w, d, fx, along, y, bwA, bhA, ledPick('wide'));
+        y += bhA + 1.8;
+      }
+    }
+    // north/south face: Shibuya-style vertical banners side by side
+    const bwT = Math.min(w * 0.3, 13), bhT = Math.min(bwT * 3, zoneTop - 15);
+    if (bwT >= 6 && bhT >= bwT * 1.4) {
+      const a0 = sx * Math.max(0, w / 2 - bwT / 2 - 1);
+      const n = w > bwT * 3.4 ? 2 : 1;
+      for (let k = 0; k < n; k++) ledPanel(cx, cz, w, d, fz, a0 - sx * k * (bwT + 2.4), 15 + bhT / 2, bwT, bhT, ledPick('tall'));
+    }
+    ledRoofBoard(cx, cz, w, d, H, sx, sz);
+  };
+
+  function makeBuilding(cx: number, cz: number, w: number, d: number, H: number, ledDir?: { sx: number; sz: number }) {
     const mi = Math.floor(rng() * FN);
     const mp = rng() < 0.5 ? mi : Math.floor(rng() * FN);
-    const podH = H > 70 ? rr(rng, 9, 20) : 0;
+    const podH = !ledDir && H > 70 ? rr(rng, 9, 20) : 0;
     if (podH) {
       winBox(w, podH, d, cx, 0, cz, mp);
       addSign(cx, cz, w, d, 4, podH - 1.5);
@@ -483,7 +571,14 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     const ci = Math.floor(rng() * 4);
     let cylR = 0; // >0 -> round tower sitting directly on the ground
 
-    if (H <= 70) {
+    if (ledDir) {
+      // corner landmark: plain full-footprint tower, covered in LED screens
+      winBox(w, H, d, cx, 0, cz, mi);
+      neonBand(cx, cz, w, d, H + 0.2, ci);
+      neonBand(cx, cz, w, d, H * 0.64 - 1, (ci + 2) % 4);
+      roofTop(cx, cz, w * 0.8, d * 0.8, H, true);
+      ledFacade(cx, cz, w, d, H, ledDir.sx, ledDir.sz);
+    } else if (H <= 70) {
       // low / mid-rise block with a setback roof
       winBox(w, H, d, cx, 0, cz, mi);
       if (H > 30) winBox(w * 0.7, H * 0.22, d * 0.7, cx, H, cz, mp);
@@ -554,7 +649,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   const heightAt = (x: number, z: number) => {
     const d = Math.hypot(x, z);
-    const base = clamp(1 - d / 820, 0, 1);
+    const base = clamp(1 - d / 560, 0, 1);
     let H = lerp(42, 310, Math.pow(base, 1.25)) * rr(rng, 0.65, 1.3);
     if (rng() < 0.1) H *= 1.35;
     if (d < 260) H *= 1.2;
@@ -602,7 +697,13 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
             ok = [[1, 1], [1, -1], [-1, 1], [-1, -1]].every(([sx, sz]) => inside(lcx + (sx * w) / 2, lcz + (sz * d) / 2));
             if (!ok) { w *= 0.9; d *= 0.9; }
           }
-          if (ok && w > 12 && d > 12 && rng() > 0.05) makeBuilding(lcx, lcz, Math.min(w, 80), Math.min(d, 80), heightAt(lcx, lcz));
+          const lsx = a === 0 ? -1 : a === nc - 1 ? 1 : 0, lsz = b === 0 ? -1 : b === nr - 1 ? 1 : 0;
+          const landmark = lsx !== 0 && lsz !== 0; // lot that touches a junction
+          if (ok && w > 12 && d > 12 && (landmark || rng() > 0.05)) {
+            const bw0 = Math.min(w, 80), bd0 = Math.min(d, 80);
+            if (landmark && bw0 > 16 && bd0 > 16) makeBuilding(lcx, lcz, bw0, bd0, Math.max(heightAt(lcx, lcz), 96), { sx: lsx, sz: lsz });
+            else makeBuilding(lcx, lcz, bw0, bd0, heightAt(lcx, lcz));
+          }
           else for (let k = 0; k < 5; k++) { const tx = lcx + rr(rng, -cw / 3, cw / 3), tz = lcz + rr(rng, -ch / 3, ch / 3); if (inside(tx, tz)) tree(tx, tz, 1); }
           z0 += ch;
         }
@@ -650,6 +751,17 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   mk(padLightGeos, padLightMat);
   crownNeon.forEach((g, k) => mk(g, neonMats[k]));
   signGeos.forEach((g, i) => mk(g, signMats[i]));
+  ledGeos.forEach((g, i) => mk(g, led.all[i].mat));
+  mk(ledFrameGeos, new THREE.MeshStandardMaterial({ color: 0x151822, roughness: 0.5, metalness: 0.6 }), true);
+  // coloured light spill from the screens onto every junction
+  for (let i = 0; i < NODES; i++)
+    for (let j = 0; j < NODES; j++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(150, 150), led.spill[(i * 3 + j * 5) % led.spill.length]);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(nodeX(i), 0.06, nodeZ(j));
+      m.renderOrder = 2;
+      root.add(m);
+    }
   mk(trunkGeos, new THREE.MeshStandardMaterial({ color: 0x4a3322, roughness: 1 }), true);
   mk(leafGeos, new THREE.MeshStandardMaterial({ color: 0x24573a, roughness: 0.9 }), true, true);
   void SIGNS;
@@ -681,7 +793,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   return {
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
-    lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals,
+    lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips },
   };
 }

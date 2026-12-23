@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
-import { P, RING_IN, NODES, LANE_O, nodeX, nodeZ, DIRV, signalState } from './config';
+import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState } from './config';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
 import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from './cars';
@@ -140,7 +140,7 @@ function boot(host: HTMLElement): () => void {
   /* ------------------------------------------------------------------ player + traffic */
   const player = buildPlayer();
   scene.add(player);
-  const traffic = new Traffic(scene, 40);
+  const traffic = new Traffic(scene, 26);
   player.rotation.order = 'YXZ'; // yaw first, then pitch (kerb ramps), then roll
   // left-hand-drive cockpit (shown only with the cockpit camera) + the controllable character
   const cockpit = buildCockpit();
@@ -210,21 +210,12 @@ function boot(host: HTMLElement): () => void {
       el.style.transform = 'translate(-50%,-6px)';
     }, 1800);
   }
-  function popup(text: string, color: string) {
-    const d = document.createElement('div');
-    d.className = 'pop text-lg sm:text-xl';
-    d.textContent = text;
-    d.style.color = color;
-    d.style.textShadow = `0 0 14px ${color}`;
-    $('popups').appendChild(d);
-    setTimeout(() => d.remove(), 1300);
-  }
   /* ------------------------------------------------------------------ game state */
-  const START_X = nodeX(3) + LANE_O[1], START_Z = nodeZ(3) + 100;
+  const START_X = nodeX(CEN) + LANE_O[1], START_Z = nodeZ(CEN) + 100;
   const S = {
     mode: 'title' as 'title' | 'play',
     x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -26, speed: 26, vf: 26, vl: 0, steer: 0, grip: 8,
-    score: 0, dist: 0, combo: 0, comboT: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
+    score: 0, dist: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
     muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0,
     onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
   };
@@ -237,14 +228,14 @@ function boot(host: HTMLElement): () => void {
   let audio: AudioRig | null = null;
 
   function resetRun() {
-    Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, combo: 0, comboT: 0, invuln: 0, driftPts: 0 });
+    Object.assign(S, { x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -18, speed: 18, vf: 18, vl: 0, steer: 0, grip: 8, score: 0, dist: 0, invuln: 0, driftPts: 0 });
     S.camYaw = 0;
     S.onFoot = false; S.parking = false; walker.despawn();
     traffic.reset(S);
   }
   /* V: put the car back on the nearest right-hand lane, pointing along the avenue */
   function snapToRoad() {
-    const ci = clamp(Math.round(S.x / P) + 3, 0, 6), rj = clamp(Math.round(S.z / P) + 3, 0, 6);
+    const ci = clamp(Math.round(S.x / P) + CEN, 0, NODES - 1), rj = clamp(Math.round(S.z / P) + CEN, 0, NODES - 1);
     const dx = S.x - nodeX(ci), dz = S.z - nodeZ(rj);
     const fx = -Math.sin(S.yaw), fz = -Math.cos(S.yaw);
     if (Math.abs(dx) <= Math.abs(dz)) {
@@ -408,6 +399,7 @@ function boot(host: HTMLElement): () => void {
       m.emissiveIntensity = ENV.neon * (ENV.neon > 1 ? 0.9 + 0.1 * Math.sin(nowMs * 0.004 * (1 + i * 0.37) + i * 2) : 1);
     });
     city.neonMats.forEach((m) => (m.emissiveIntensity = ENV.neon * 1.1 + 0.15));
+    city.updateLed(nowMs / 1000, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
     city.beaconMat.emissiveIntensity = (0.35 + ENV.neon * 0.6) * (0.55 + 0.45 * Math.sin(nowMs * 0.004));
@@ -529,9 +521,9 @@ function boot(host: HTMLElement): () => void {
     if (!play) {
       // title screen: calm autopilot cruising up the avenue on the right-hand lane
       S.yaw = 0; S.vf = 26; S.vl = 0; S.vx = 0; S.vz = -26; S.speed = 26; S.steer = 0;
-      S.x = nodeX(3) + LANE_O[1];
+      S.x = nodeX(CEN) + LANE_O[1];
       S.z -= 26 * dt;
-      if (S.z < -470) S.z += 940;
+      if (S.z < -(HALF - 70)) S.z += 2 * (HALF - 70);
       S.throttle = 0.3;
     } else {
       const n = clamp(Math.ceil((Math.max(S.speed, 1) * dt) / 0.9), 1, 6);
@@ -562,8 +554,6 @@ function boot(host: HTMLElement): () => void {
     S.bumpCd = Math.max(0, S.bumpCd - dt);
     S.invuln = Math.max(0, S.invuln - dt);
     S.shake = Math.max(0, S.shake - dt * 1.6);
-    S.comboT = Math.max(0, S.comboT - dt);
-    if (S.comboT === 0 && S.combo) S.combo = 0;
 
     // ride over the kerb ramps: sample the ground under the front and rear axles
     const fyx = -Math.sin(S.yaw), fyz = -Math.cos(S.yaw);
@@ -584,12 +574,7 @@ function boot(host: HTMLElement): () => void {
     }
   }
   function crash() {
-    S.combo = 0; S.comboT = 0; S.invuln = 1.4; S.shake = 1;
-    S.score = Math.max(0, S.score - 150);
-    const f = $('flash');
-    f.style.opacity = '1';
-    setTimeout(() => (f.style.opacity = '0'), 160);
-    popup('CRASH  -150', '#ff4d6d');
+    S.invuln = 1.4; S.shake = 1;
     sfx(audio, 'crash');
     saveBest();
   }
@@ -620,14 +605,7 @@ function boot(host: HTMLElement): () => void {
           }
         }
       },
-      onNear: () => {
-        if (S.invuln > 0) return;
-        S.combo++; S.comboT = 3.5;
-        const pts = Math.round(50 * S.combo * (0.6 + S.speed / MAX_SPEED));
-        S.score += pts;
-        popup(`NEAR MISS  +${pts}`, '#ff2bd6');
-        sfx(audio, 'near');
-      },
+      onNear: () => {},
     });
   }
 
@@ -719,7 +697,7 @@ function boot(host: HTMLElement): () => void {
   /* ------------------------------------------------------------------ HUD + minimap */
   const H = {
     score: $('score'), best: $('best'), dist: $('dist'), gear: $('gear'), speed: $('speed'), cam: $('camMode'),
-    combo: $('combo'), comboBar: $('comboBar'), timeLabel: $('timeLabel'), timeMark: $('timeMark'),
+    timeLabel: $('timeLabel'), timeMark: $('timeMark'),
     loc: $('locLabel'),
   };
   const PHASE_UI: Record<string, [string, string]> = {
@@ -885,13 +863,11 @@ function boot(host: HTMLElement): () => void {
       $('helpDrive').style.display = S.onFoot ? 'none' : '';
       $('helpFoot').style.display = S.onFoot ? '' : 'none';
     }
-    H.combo.textContent = 'x' + S.combo;
-    H.comboBar.style.width = (S.comboT / 3.5) * 100 + '%';
     const [lab, col] = PHASE_UI[ENV.phase] || PHASE_UI.day;
     H.timeLabel.textContent = lab;
     H.timeLabel.style.color = col;
     H.timeMark.style.left = mod(time.t, 1) * 100 + '%';
-    const ci = clamp(Math.round(act.x / P) + 3, 0, 6), rj = clamp(Math.round(act.z / P) + 3, 0, 6);
+    const ci = clamp(Math.round(act.x / P) + CEN, 0, NODES - 1), rj = clamp(Math.round(act.z / P) + CEN, 0, NODES - 1);
     const dx = Math.abs(act.x - nodeX(ci)), dz = Math.abs(act.z - nodeZ(rj));
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const where = dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { P, NBLK, W, RF, nodeX, nodeZ, nodeOK, signalState } from './config';
+import { P, NBLK, NODES, W, RF, nodeX, nodeZ, nodeOK, signalState } from './config';
 import { roundedRectPoly } from './geom';
 import { rand, wrapAngle } from './math';
 import { buildHuman, poseHuman, randomLook, type Human } from './people';
@@ -102,8 +102,8 @@ export class Pedestrians {
     // roundedRectPoly corner order: 0 = (+x,+z), 1 = (-x,+z), 2 = (-x,-z), 3 = (+x,-z) of the block
     const ciOf = (sx: number, sz: number) => { const bx = -sx, bz = -sz; return bx > 0 ? (bz > 0 ? 0 : 3) : bz > 0 ? 1 : 2; };
     const refZ = new Map<string, number>(), refX = new Map<string, number>();
-    for (let i = 0; i < 7; i++)
-      for (let j = 0; j < 7; j++)
+    for (let i = 0; i < NODES; i++)
+      for (let j = 0; j < NODES; j++)
         for (const sx of [1, -1])
           for (const sz of [1, -1]) {
             if (!hasBlock(i, j, sx, sz)) continue;
