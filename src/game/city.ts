@@ -3,8 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   P, NODES, NBLK, W, MED_HW, LANE_O, RF, SLIP_W, CURB_H, RAMP_W, SETBACK, RING_IN, RING_OUT, MEDIAN_PIECES,
   nodeX, nodeZ, nodeOK, DIRV, approachForCorner, slipExists,
-  BEACH_X0, BEACH_DRIVE_X, BEACH_HZ, PIER, sandH, pierH,
+  BEACH_X0, BEACH_DRIVE_X, BEACH_HZ, PIER, sandH, pierH, MALL,
 } from './config';
+import { buildMall, type Mall } from './mall';
 import { buildBeach, type Beach } from './beach';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
 import {
@@ -14,7 +15,7 @@ import {
   FACADE_VARIANTS, FACADE_TILE_H, FACADE_TILE_W, makeFacadeMaterial, makeSignMaterials, SIGNS, sidewalkTex,
   helipadTex, makeSkyEnv, asphaltTex, ASPHALT_TILE,
 } from './textures';
-import { glowTex } from './shared';
+import { glowTex, type MallMapData } from './shared';
 import { makeLedSet, WRAP_TILE_W, WRAP_H, type LedKind } from './billboards';
 
 export interface Obstacle {
@@ -39,7 +40,9 @@ export interface City {
   setSignals: (ns: number, ew: number) => void;
   /** animates the LED billboards / wrap-around screens (t = seconds, neon = current night-glow level) */
   updateLed: (t: number, neon: number) => void;
-  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][]; beach: Beach['map'] };
+  minimap: { blocks: Pt[][]; islands: Pt[][]; medians: Pt[][]; parks: boolean[]; slips: Pt[][]; beach: Beach['map']; mall: MallMapData };
+  /** Edenfall Galleria luxury mall (day / night animation + map data) */
+  mall: Mall;
   /** west beach + ocean (animated water, sunset / moon reflections) */
   beach: Beach;
 }
@@ -682,10 +685,24 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     leafGeos.push(c1, c2);
   };
 
+  /* Edenfall Galleria plot: the block is generated exactly as before (so the random sequence - and therefore every OTHER
+   * building in the city - is unchanged) and then its towers are thrown away and replaced by the mall. */
+  const ghostSnap = () => {
+    const lists: THREE.BufferGeometry[][] = [
+      ...facadeGeos, roofGeos, spireGeos, beaconGeos, padGeos, padLightGeos, ...crownNeon, ...signGeos, trunkGeos, leafGeos, ...ledGeos, ledFrameGeos,
+    ];
+    const lens = lists.map((l) => l.length), obsLen = obstacles.length;
+    return () => {
+      lists.forEach((l, i) => l.splice(lens[i]).forEach((g) => g.dispose()));
+      obstacles.length = obsLen;
+    };
+  };
+
   /* core blocks */
   for (let bi = 0; bi < NBLK; bi++)
     for (let bj = 0; bj < NBLK; bj++) {
       const cx = nodeX(bi) + P / 2, cz = nodeZ(bj) + P / 2;
+      const dropBlock = bi === MALL.bi && bj === MALL.bj ? ghostSnap() : null;
       const hz = HB - SETBACK;
       const inside = (x: number, z: number) => sdRoundBox(x, z, cx, cz, HB, HB, RF) <= -SETBACK - 0.5;
       if (parkSet.has(`${bi},${bj}`)) {
@@ -724,7 +741,11 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
         }
         x0 += cw;
       }
+      if (dropBlock) dropBlock();
     }
+
+  /* EDENFALL GALLERIA: the enterable luxury mall on its own avenue plot */
+  const mall = buildMall(root, obstacles, skyEnv);
 
   /* fringe ring skyline */
   {
@@ -814,7 +835,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   return {
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
-    minimap: { blocks, islands, medians, parks, slips, beach: beach.map },
-    beach,
+    minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map },
+    beach, mall,
   };
 }

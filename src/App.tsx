@@ -3,6 +3,7 @@ import { startGame } from './game/engine';
 import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ } from './game/config';
 import { musicPlayer } from './game/music';
+import { drawMallPlot, drawBag } from './game/mallMapDraw';
 
 const Kbd = ({ children }: { children: React.ReactNode }) => (
   <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
@@ -159,6 +160,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       ctx.lineWidth = Math.max(2.4 * px, 3.8);
       ctx.lineCap = 'round';
       ctx.stroke(pSlip);
+      // Edenfall Galleria luxury mall plot
+      if (map.mall) drawMallPlot(ctx, map.mall, px);
       ctx.restore();
 
       const toX = (x: number) => w / 2 + (x - v.x) * sc;
@@ -185,6 +188,40 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         label('OCEAN', toX(-700), toY(-250), 'rgba(190,235,255,.9)', 16);
         label('OCEAN', toX(-700), toY(250), 'rgba(190,235,255,.9)', 16);
         label('SUNSET PIER', toX((bm.pier.x0 + bm.pier.x1) / 2), toY(-18), '#fff3d6', 10);
+      }
+
+      // EDENFALL GALLERIA labels (scale with zoom)
+      if (map.mall) {
+        const ml = map.mall;
+        const mx = toX((ml.x0 + ml.x1) / 2), my = toY((ml.z0 + ml.z1) / 2);
+        const wpx = (ml.x1 - ml.x0) * sc;
+        const fs = Math.max(9, Math.min(26, wpx / 9.5));
+        ctx.save();
+        ctx.lineJoin = 'round';
+        const halo = (t: string, x: number, y: number, col: string, size: number) => {
+          ctx.font = `800 ${size}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.lineWidth = Math.max(3, size * 0.28); ctx.strokeStyle = 'rgba(6,10,22,.95)'; ctx.strokeText(t, x, y);
+          ctx.fillStyle = col; ctx.fillText(t, x, y);
+        };
+        const pulse = 0.5 + 0.5 * Math.sin(now / 420);
+        // gold callout pin
+        const pr = Math.max(9, fs * 0.9);
+        ctx.fillStyle = 'rgba(8,12,24,.88)'; ctx.strokeStyle = `rgba(251,191,36,${0.7 + 0.3 * pulse})`; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(mx, my - fs * 1.9, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        drawBag(ctx, mx, my - fs * 1.9, pr * 0.95);
+        if (wpx > 70) {
+          halo('EDENFALL GALLERIA', mx, my - fs * 0.35, '#fde68a', fs);
+          halo('LUXURY MALL · VALET · ATRIUM', mx, my + fs * 0.75, '#fff1c2', Math.max(7, fs * 0.5));
+        } else {
+          halo('EDENFALL', mx, my - fs * 0.2, '#fde68a', fs);
+          halo('GALLERIA', mx, my + fs * 0.9, '#fde68a', fs);
+        }
+        if (v.k >= 2.6) {
+          halo('VALET DROP-OFF', toX(100), toY(ml.plazaZ0 - 5 - 0), '#fff1c2', Math.max(8, fs * 0.55));
+          halo('ATRIUM FOUNTAIN', toX(ml.fountain.x), toY(ml.fountain.z + ml.fountain.r + 6), '#0b3a52', Math.max(8, fs * 0.5));
+          halo('MAIN ENTRANCE', toX(100), toY(ml.z0 - 4.5), '#67e8f9', Math.max(7, fs * 0.45));
+        }
+        ctx.restore();
       }
 
       // traffic
@@ -277,7 +314,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · WEST BEACH &amp; OCEAN</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -299,6 +336,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-200" />TRUCK</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-400" />SLIP ROAD</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-700" />PARK</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-300" />EDENFALL GALLERIA MALL</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#e6ccb2]" />WEST BEACH</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-600" />OCEAN</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>

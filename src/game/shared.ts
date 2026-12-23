@@ -9,11 +9,21 @@ export type MapPt = [number, number];
 export interface MapData {
   blocks: MapPt[][]; islands: MapPt[][]; medians: MapPt[][]; parks: boolean[]; slips: MapPt[][];
   ringIn: number; pitch: number; nodes: number;
+  /** Edenfall Galleria luxury mall (minimap + full map) */
+  mall?: MallMapData;
   /** west beach + ocean (map only) */
   beach?: {
     palms: MapPt[]; umbrellas: { x: number; z: number; c: string }[];
     sandX0: number; shoreX: number; pier: { x0: number; x1: number; hw: number; headX0: number; headX1: number; headHw: number };
   };
+}
+export interface MallMapData {
+  name: string; x0: number; x1: number; z0: number; z1: number;
+  atrium: [number, number, number, number]; // x0, z0, x1, z1
+  fountain: { x: number; z: number; r: number }; plazaZ0: number;
+  drive: MapPt[]; driveHW: number;
+  doors: { x: number; z: number; w: number; side: 'front' | 'side' }[];
+  units: [number, number, number, number][]; // shop blocks (x0, x1, z0, z1)
 }
 export interface MapCar { x: number; z: number; yaw: number; truck: boolean; slipping: boolean; alive: boolean }
 export const bridge = {

@@ -97,3 +97,25 @@ export function pierH(x: number, z: number): number {
   if (az > PIER.hw && !(x <= PIER.end && az <= PIER.headHw)) return 0;
   return PIER.y * Math.min(1, Math.max(0, (PIER.ramp0 - x) / (PIER.ramp0 - PIER.deck0)));
 }
+
+/* ------------------------------------------------------------------ EDENFALL GALLERIA (luxury avenue mall)
+ * Block (2,2) = the south-east quadrant at the central junction. The mall faces NORTH onto the central east-west avenue
+ * (z = 0), whose eastbound lanes run along the block's own kerb, so a right turn off the avenue enters the valet drive. */
+export const MALL = {
+  name: 'EDENFALL GALLERIA',
+  bi: 2, bj: 2,
+  cx: 100, // block centre (nodeX(2) + P / 2)
+  cz: 100,
+  x0: 28, x1: 172, // building footprint
+  z0: 58, z1: 165, // front wall (avenue side) .. back wall
+  // open atrium (inside the perimeter shop bands)
+  ax0: 46, ax1: 154, az0: 74, az1: 149,
+  fountain: { x: 100, z: 111.5, r: 8.5 },
+  driveZ: 41, // valet drive centre-line (z)
+  plazaZ0: 46, // front plaza between the valet drive and the front doors
+  doors: [ // open glass entrance doorways in the front wall (width in metres, all >= 6 m)
+    { x: 100, w: 14 }, { x: 60, w: 8 }, { x: 140, w: 8 },
+  ],
+};
+/** inside the mall building, its entrance vestibules or the front plaza (used for the location read-out) */
+export const inMall = (x: number, z: number) => x > MALL.x0 - 6 && x < MALL.x1 + 6 && z > MALL.plazaZ0 - 2 && z < MALL.z1 + 2;

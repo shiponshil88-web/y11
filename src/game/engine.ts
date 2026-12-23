@@ -4,7 +4,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
-import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER } from './config';
+import { P, RING_IN, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall } from './config';
+import { drawMallPlot, drawBag } from './mallMapDraw';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
 import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat } from './cars';
@@ -448,6 +449,7 @@ function boot(host: HTMLElement): () => void {
       top: ENV.top, hor: ENV.hor, sunDir, sunCol: ENV.sun, sunGlow: ENV.sunGlow, sunVis: clamp((ENV.elev + 0.02) / 0.1, 0, 1),
       moonDir, moonI: clamp(ENV.star, 0, 1), light: dayF * dayF * (3 - 2 * dayF), lamp: ENV.lamp,
     });
+    city.mall.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, hor: ENV.hor });
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
     city.beaconMat.emissiveIntensity = (0.35 + ENV.neon * 0.6) * (0.55 + 0.45 * Math.sin(nowMs * 0.004));
@@ -871,7 +873,8 @@ function boot(host: HTMLElement): () => void {
       g.beginPath();
       s.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
       g.stroke();
-    }
+    }    // Edenfall Galleria mall plot (footprint, atrium, fountain, valet drive, doorways)
+    drawMallPlot(g, city.minimap.mall, 1 / MM_SC);
   }
   const mmCanvas = $('minimap') as HTMLCanvasElement;
   const MM = 184;
@@ -914,6 +917,29 @@ function boot(host: HTMLElement): () => void {
       mm.fillStyle = c.slipping ? '#fbbf24' : c.truck ? '#e2e8f0' : '#fb7185';
       mm.shadowColor = mm.fillStyle; mm.shadowBlur = 5 * DPR;
       mm.fillRect(-Wd, -L, Wd * 2, L * 2);
+      mm.restore();
+    }
+    // EDENFALL GALLERIA: upright label on its plot (screen space), or a gold pin on the rim when it is out of range
+    {
+      const ml = city.minimap.mall;
+      const dx = (ml.x0 + ml.x1) / 2 - act.x, dz = (ml.z0 + ml.z1) / 2 + 6 - act.z;
+      let lx = s * (dx * cy - dz * sy), ly = s * (dx * sy + dz * cy);
+      const d = Math.hypot(lx, ly), lim = Rpx - 13 * DPR;
+      mm.save();
+      mm.shadowBlur = 0; mm.textAlign = 'center'; mm.textBaseline = 'middle';
+      if (d < lim - 22 * DPR) {
+        mm.font = `800 ${6.6 * DPR}px Orbitron, sans-serif`;
+        mm.lineJoin = 'round'; mm.lineWidth = 2.6 * DPR; mm.strokeStyle = 'rgba(8,12,24,.95)'; mm.fillStyle = '#fde68a';
+        for (const [txt, oy] of [['EDENFALL', -4.2], ['GALLERIA', 4.2]] as [string, number][]) {
+          mm.strokeText(txt, Rpx + lx, Rpx + ly + oy * DPR); mm.fillText(txt, Rpx + lx, Rpx + ly + oy * DPR);
+        }
+        drawBag(mm, Rpx + lx, Rpx + ly - 12 * DPR, 6 * DPR);
+      } else {
+        lx *= lim / d; ly *= lim / d;
+        mm.fillStyle = 'rgba(8,12,24,.9)'; mm.strokeStyle = '#fbbf24'; mm.lineWidth = 1.5 * DPR;
+        mm.beginPath(); mm.arc(Rpx + lx, Rpx + ly, 8 * DPR, 0, Math.PI * 2); mm.fill(); mm.stroke();
+        drawBag(mm, Rpx + lx, Rpx + ly, 7 * DPR);
+      }
       mm.restore();
     }
     if (S.onFoot) {
@@ -1000,7 +1026,7 @@ function boot(host: HTMLElement): () => void {
     const dx = Math.abs(act.x - nodeX(ci)), dz = Math.abs(act.z - nodeZ(rj));
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
-    const where = act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const where = inMall(act.x, act.z) ? MALL.name : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
