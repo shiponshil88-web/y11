@@ -3,6 +3,8 @@ import { startGame } from './game/engine';
 import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ, VILLAS, VD, GAS, VILLA_PRICE } from './game/config';
 import { musicPlayer } from './game/music';
+import { NATURE_MAP } from './game/route';
+import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, BRIDGE_COL, FOREST_COL } from './game/natureMapDraw';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawHouseGlyph, drawPumpGlyph, villaColor } from './game/villaMapDraw';
@@ -16,6 +18,7 @@ const Kbd = ({ children }: { children: React.ReactNode }) => (
 
 /* ------------------------------------------------------------------ full-screen interactive city map */
 const AVE_LETTERS = 'ABCDEFG';
+const CONN_Z_MAP = NATURE_MAP.bridge.z;
 const SUF = ['ST', 'ND', 'RD'];
 
 function MapOverlay({ onClose }: { onClose: () => void }) {
@@ -23,7 +26,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
   const zoomLabel = useRef<HTMLSpanElement>(null);
   // view = world point at the screen centre + zoom multiplier relative to "whole city fits the screen"
   const view = useRef({ x: 0, z: 0, k: 1 });
-  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {}, goTo: (_x: number, _z: number, _k: number) => {}, district: () => {} });
+  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {}, goTo: (_x: number, _z: number, _k: number) => {}, district: () => {}, bridgeView: () => {}, forestView: () => {} });
   // villa selection (click a marker) + ownership refresh
   const [sel, setSel] = useState<number | null>(null);
   const selRef = useRef<number | null>(null);
@@ -71,8 +74,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
 
     const clampView = () => {
       const v = view.current, lim = R + 120;
-      v.x = Math.max(-(WEST + 120), Math.min(lim, v.x));
-      v.z = Math.max(-(-VD.zN + 120), Math.min(lim, v.z)); // the villa district lies north of the ring
+      v.x = Math.max(-2950, Math.min(lim, v.x)); // ... out to the far-side pine island
+      v.z = Math.max(-(-VD.zN + 120), Math.min(Math.max(lim, 820), v.z)); // the villa district lies north of the ring
       v.k = Math.max(K_MIN, Math.min(K_MAX, v.k));
     };
     const zoomAt = (factor: number, mx: number, my: number) => {
@@ -92,6 +95,14 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       district: () => { // frame the whole walled villa district
         const k = Math.min(w / (VD.x1 - VD.x0 + 80), h / (VD.zS - VD.zN + 120)) / fit();
         view.current = { x: 0, z: (VD.zN + VD.zS) / 2, k }; clampView();
+      },
+      bridgeView: () => { // the connector highway + the whole suspension bridge
+        const k = Math.min(w / 1180, h / 420) / fit();
+        view.current = { x: -905, z: CONN_Z_MAP, k }; clampView();
+      },
+      forestView: () => { // the far-side island with the pine forest highway
+        const k = Math.min(w / 1560, h / 1240) / fit();
+        view.current = { x: -2080, z: -300, k }; clampView();
       },
     };
 
@@ -174,6 +185,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         for (const [x, z] of bm.palms) { ctx.beginPath(); ctx.arc(x, z, 4.2, 0, Math.PI * 2); ctx.fill(); }
         for (const u of bm.umbrellas) { ctx.fillStyle = u.c; ctx.beginPath(); ctx.arc(u.x, u.z, 3.6, 0, Math.PI * 2); ctx.fill(); }
       }
+      // NATURE EXPANSION: pine island, forest highway, connector + suspension bridge
+      drawNatureBase(ctx, px);
       // road network
       ctx.fillStyle = '#2a3552'; ctx.fill(pRoad);
       // avenue centre lines
@@ -331,6 +344,33 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         ctx.restore();
       }
 
+      // SUSPENSION BRIDGE + PINE FOREST HIGHWAY: pins and names
+      {
+        const NP = NATURE_MAP.pins;
+        const natPin = (wx: number, wz: number, name: string, sub: string, edge: string, fill: string, text: string, glyph: (x: number, y: number, s: number) => void) => {
+          const gx = toX(wx), gy = toY(wz);
+          if (gx < -60 || gx > w + 60 || gy < -60 || gy > h + 60) return;
+          const pr = Math.max(8, Math.min(15, 2.8 * sc + 6)), pulse = 0.5 + 0.5 * Math.sin(now / 430);
+          ctx.save();
+          ctx.shadowColor = edge; ctx.shadowBlur = 12;
+          ctx.fillStyle = fill; ctx.strokeStyle = edge; ctx.lineWidth = 2.2; ctx.globalAlpha = 0.75 + 0.25 * pulse;
+          ctx.beginPath(); ctx.arc(gx, gy - pr * 1.9, pr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.fillStyle = edge;
+          ctx.beginPath(); ctx.moveTo(gx - pr * 0.55, gy - pr * 1.55); ctx.lineTo(gx + pr * 0.55, gy - pr * 1.55); ctx.lineTo(gx, gy - pr * 0.2); ctx.closePath(); ctx.fill();
+          glyph(gx, gy - pr * 1.9, pr * 0.58);
+          ctx.restore();
+          const fs = Math.max(9, Math.min(15, 2.4 * sc + 5));
+          haloT(name, gx, gy + 12, text, fs);
+          if (v.k >= 1.1) haloT(sub, gx, gy + 12 + fs * 1.15, '#e2e8f0', Math.max(8, fs * 0.6));
+        };
+        natPin(NP.bridge.x, NP.bridge.z, NP.bridge.name, '1 KM SPAN · TWIN CREAM TOWERS · CONNECTOR HWY', '#fbbf24', 'rgba(30,22,6,.92)', BRIDGE_COL, (x, y, s) => drawBridgeGlyph(ctx, x, y, s));
+        natPin(NP.forest.x, NP.forest.z, NP.forest.name, 'DENSE PINES · 2 LANES · CHEVRON CURVES', '#10b981', 'rgba(4,26,16,.92)', FOREST_COL, (x, y, s) => drawPineGlyph(ctx, x, y, s));
+        const fsI = Math.max(11, Math.min(26, 1.9 * sc + 8));
+        haloT('PINE FOREST ISLAND', toX(-2130), toY(-640), '#86efac', fsI);
+        if (v.k >= 1.4) haloT('CONNECTOR HIGHWAY', toX(-470), toY(-236), '#fde68a', Math.max(8, fsI * 0.5));
+        if (v.k >= 1.4) haloT('SUSPENSION BRIDGE ▸', toX(-1100), toY(-246), '#fde68a', Math.max(8, fsI * 0.55));
+      }
+
       // EDENFALL FUEL pin
       if (map.gas) {
         const gp = map.gas.pin, gx = toX(gp.x), gy = toY(map.gas.canopy[3] + 1);
@@ -470,7 +510,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS · PALM GROVE VILLAS · EDENFALL FUEL</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · SUSPENSION BRIDGE · PINE FOREST HIGHWAY · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS · PALM GROVE VILLAS · EDENFALL FUEL</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -479,6 +519,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <button className={btn} onClick={() => api.current.locate()} title="Centre on yourself">⌖ FIND ME</button>
           <button className={btn} onClick={() => api.current.overview()} title="Show the whole city">FULL CITY</button>
           <button className={btn + ' !text-teal-200'} onClick={() => api.current.district()} title="Show the 25-villa district (north of the city)">⌂ VILLA DISTRICT</button>
+          <button className={btn + ' !text-amber-200'} onClick={() => api.current.bridgeView()} title="Show the connector highway and the suspension bridge">🌉 BRIDGE</button>
+          <button className={btn + ' !text-green-300'} onClick={() => api.current.forestView()} title="Show the pine forest highway on the far-side island">🌲 PINE FOREST</button>
           <button className={btn + ' !text-emerald-300'} onClick={() => api.current.goTo(GAS.canopy.x0 + 21, 34, 5)} title="Zoom to the EDENFALL FUEL gas station">⛽ FUEL</button>
           <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
         </div>
@@ -547,6 +589,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#e6ccb2]" />WEST BEACH</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-600" />OCEAN</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-200" />SUSPENSION BRIDGE · CONNECTOR HWY</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-800" />PINE FOREST · FOREST HIGHWAY</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH · BEACH CRYSTAL CAVE</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />APEX MOTORS DEALERSHIP</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-400" />VILLA · AVAILABLE (400 CC)</span>
@@ -799,7 +843,7 @@ export default function App() {
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
           C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
-          Drive west to the open sunset beach &amp; pier · above 120 km/h the car starts to shake<br />
+          Drive west to the open sunset beach &amp; pier · take the CONNECTOR HIGHWAY (2nd ST, west) over the SUSPENSION BRIDGE to the PINE FOREST HIGHWAY · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />
           <span className="text-pink-300">You start with 500 CC · earn more by mining crystals in Bonnie's Puh (pink cave, west beach): X pickaxe, R / click = +10 CC</span><br />

@@ -11,6 +11,9 @@ import { buildVillas, type Villas } from './villas';
 import { buildGasStation, type Gas } from './gasStation';
 import { buildBeach, type Beach } from './beach';
 import { buildCave, type Cave } from './cave';
+import { buildBridge, type Bridge } from './bridge';
+import { buildForest, type Forest } from './forest';
+import { routeSdFree, routeGroundH, routeObstacles } from './route';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
 import {
   type Pt, roundedRectPoly, roundedPolygon, arcPts, sdPoly, sdRoundBox, sdSegment, extrudeRamp, MarkBuilder,
@@ -57,6 +60,8 @@ export interface City {
   beach: Beach;
   /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
   cave: Cave;
+  /** NATURE EXPANSION part 1: connector highway + suspension bridge (lamps / beacons) + pine forest highway (chevron sheeting) */
+  nature: { update: (lamp: number, t: number) => void; bridge: Bridge; forest: Forest };
 }
 
 /* slip geometry shared with AI + markings */
@@ -150,8 +155,10 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
         -sdRoundBox(x, z, bcx, 0, bhx, BEACH_HZ, 14),
         -sdRoundBox(x, z, pcx, 0, phx, PIER.hw + 0.6, 0),
         -sdRoundBox(x, z, hcx, 0, hhx, PIER.headHw + 0.6, 0),
+        -routeSdFree(x, z), // the connector + suspension bridge deck and the pine forest highway (guardrail to guardrail)
       ),
     });
+    for (const o of routeObstacles()) obstacles.push(o); // solid causeway walls + gantry posts
   }
   mk(slabGeos, sidewalkMat, false, true);
   mk(parkGeos, parkMat, false, true);
@@ -841,11 +848,17 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const cave = buildCave(root, obstacles);
   const beach = buildBeach(root, obstacles, cave);
 
+  /* NATURE EXPANSION · PART 1: connector highway -> suspension bridge -> pine forest highway (emissive lamps only, one InstancedMesh of pines) */
+  const bridgeRig = buildBridge(root);
+  const forest = buildForest(root);
+
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
   const groundH = (x: number, z: number): number => {
     const cg = cave.groundH(x, z); // underground floor while the player is inside Bonnie's Puh
     if (cg !== null) return cg;
+    const rg = routeGroundH(x, z); // connector / approach / suspension bridge / forest highway
+    if (rg !== null) return rg;
     let h = 0;
     const bi = Math.floor((x - nodeX(0)) / P), bj = Math.floor((z - nodeZ(0)) / P);
     if (bi >= 0 && bi < NBLK && bj >= 0 && bj < NBLK) {
@@ -873,5 +886,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
     beach, mall, dealer, cave, villas, gas,
+    nature: { update: (lamp, t) => { bridgeRig.update(lamp, t); forest.update(lamp); }, bridge: bridgeRig, forest },
   };
 }

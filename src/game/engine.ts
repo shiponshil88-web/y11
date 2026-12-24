@@ -7,6 +7,8 @@ import { clamp, lerp, mod, rand, wrapAngle } from './math';
 import { P, RING_IN, RING_OUT, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer, GAS, VD, VILLAS, VILLA_PRICE, inGasStation, inVillaDistrict, type VillaDef } from './config';
 import { drawMallPlot, drawBag } from './mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './dealerMapDraw';
+import { NATURE_MAP, BR, CONN_Z } from './route';
+import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, BRIDGE_COL, FOREST_COL } from './natureMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawPumpGlyph, drawHouseGlyph, drawVillaDot } from './villaMapDraw';
 import { villaStore, villaTag } from './villaStore';
 import { buildCity, type City } from './city';
@@ -484,6 +486,7 @@ function boot(host: HTMLElement): () => void {
     city.dealer.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, px: act.x, pz: act.z });
     city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
     city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
+    city.nature.update(ENV.lamp, nowMs / 1000);
     cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
@@ -881,7 +884,7 @@ function boot(host: HTMLElement): () => void {
 
   // minimap: static city map rendered once, then rotated around the player each frame
   const MM_SC = 0.8;
-  const MM_X0 = -900, MM_X1 = RING_IN + 80, MM_ZN = VD.zN - 30, MM_ZS = 700; // world rectangle covered by the static map (villa district in the north .. city + west beach + ocean)
+  const MM_X0 = -2950, MM_X1 = RING_IN + 80, MM_ZN = VD.zN - 30, MM_ZS = 830; // world rectangle covered by the static map (villa district in the north .. city + west beach + ocean + the far-side forest island)
   const mmW = Math.ceil((MM_X1 - MM_X0) * MM_SC), mmH = Math.ceil((MM_ZS - MM_ZN) * MM_SC);
   const mmBase = document.createElement('canvas');
   mmBase.width = mmW; mmBase.height = mmH;
@@ -921,6 +924,8 @@ function boot(host: HTMLElement): () => void {
       g.fillText('PIER', (bm.pier.x0 + bm.pier.x1) / 2, -16);
       g.restore();
     }
+    // NATURE EXPANSION: pine island, forest highway, connector + suspension bridge
+    drawNatureBase(g, 1 / MM_SC);
     // Bonnie's Puh: pink pin on the outer edge of the beach
     {
       const c = cave.map;
@@ -1057,6 +1062,9 @@ function boot(host: HTMLElement): () => void {
       }
       mm.restore();
     };
+    // SUSPENSION BRIDGE + PINE FOREST HIGHWAY
+    pinAt(NATURE_MAP.pins.bridge.x, NATURE_MAP.pins.bridge.z, 'SUSPENSION BRIDGE', '#fbbf24', 'rgba(30,22,6,.92)', BRIDGE_COL, (x, y, sz) => drawBridgeGlyph(mm, x, y, sz));
+    pinAt(NATURE_MAP.pins.forest.x, NATURE_MAP.pins.forest.z, 'PINE FOREST HWY', '#10b981', 'rgba(4,26,16,.92)', FOREST_COL, (x, y, sz) => drawPineGlyph(mm, x, y, sz));
     // APEX MOTORS dealership
     pinAt(city.minimap.dealer.pin.x, city.minimap.dealer.zF + 8, 'APEX MOTORS', '#ff7a1a', 'rgba(24,10,4,.92)', '#ffc08a', (x, y, sz) => drawCarGlyph(mm, x, y, sz));
     // BONNIE'S PUH beach crystal cave, exact mouth coordinates (x -480, z 462)
@@ -1178,7 +1186,7 @@ function boot(host: HTMLElement): () => void {
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
     const cz = cave.zone(act.x, act.z);
-    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : inGasStation(act.x, act.z) ? GAS.name : inVillaDistrict(act.x, act.z) ? VD.name : (Math.abs(act.x) < 16 && act.z < -RING_IN && act.z > -RING_OUT) ? 'VILLA PARKWAY' : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : inGasStation(act.x, act.z) ? GAS.name : inVillaDistrict(act.x, act.z) ? VD.name : act.x < BR.end - 1 ? 'PINE FOREST HIGHWAY' : (act.x < -419 && act.x > BR.end && Math.abs(act.z - CONN_Z) < 16) ? (act.x > -600 ? 'CONNECTOR HIGHWAY' : 'SUSPENSION BRIDGE') : (Math.abs(act.x) < 16 && act.z < -RING_IN && act.z > -RING_OUT) ? 'VILLA PARKWAY' : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };

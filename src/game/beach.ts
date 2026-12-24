@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CONN_Z } from './route';
 import { RING_IN, BEACH_X0, WATER_Y, SHORE_X, BEACH_HZ, PIER, sandH, nodeZ, NODES } from './config';
 import { makeCanvas, mulberry32, rr, type Rng } from './math';
 import { sdRoundBox } from './geom';
@@ -384,6 +385,9 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     obstacles.push({ minx: cx - hx, maxx: cx + hx, minz: cz - hz, maxz: cz + hz, sd: (px, pz) => sdRoundBox(px, pz, cx, cz, hx, hz, 0) });
   };
 
+  /* the connector highway to the suspension bridge crosses the sand at z = CONN_Z: keep its corridor free of props */
+  const nearConn = (x: number, z: number) => x < -412 && x > -640 && Math.abs(z - CONN_Z) < 22;
+
   /* ---- palm trees */
   const palmSpots: { x: number; z: number; s: number; yaw: number }[] = [];
   const tryPalm = (x: number, z: number, minGap = 9) => {
@@ -403,7 +407,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     const frondMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
     // (palms that would stand on Bonnie's Puh are dropped; the random sequence is untouched so the rest of the beach is identical)
-    if (cave) for (let i = palmSpots.length - 1; i >= 0; i--) if (cave.nearSite(palmSpots[i].x, palmSpots[i].z)) palmSpots.splice(i, 1);
+    for (let i = palmSpots.length - 1; i >= 0; i--) if ((cave && cave.nearSite(palmSpots[i].x, palmSpots[i].z)) || nearConn(palmSpots[i].x, palmSpots[i].z)) palmSpots.splice(i, 1);
     const it = new THREE.InstancedMesh(trunk, trunkMat, palmSpots.length);
     const ifr = new THREE.InstancedMesh(fronds, frondMat, palmSpots.length);
     palmSpots.forEach((p, i) => {
@@ -426,7 +430,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     const place = new THREE.Matrix4().compose(
       new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, rng() * 6.28, rr(rng, -0.1, 0.1))), new THREE.Vector3(1, 1, 1),
     );
-    if (cave?.nearSite(x, z)) return;
+    if (cave?.nearSite(x, z) || nearConn(x, z)) return;
     const pole = paint(new THREE.CylinderGeometry(0.035, 0.045, 2.4, 6), solid('#e5e7eb'));
     pole.translate(0, 1.2, 0);
     const canopy = paint(new THREE.ConeGeometry(1.3, 0.5, 12, 1, true), (t) => (t % 2 ? WHITE : ac));
@@ -438,7 +442,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     circle(x, z, 0.32);
   };
   const addChair = (x: number, z: number, yaw: number, accent: string) => {
-    if (cave?.nearSite(x, z)) return;
+    if (cave?.nearSite(x, z) || nearConn(x, z)) return;
     const ac = new THREE.Color(accent);
     const place = M4(x, 0, z, yaw);
     const parts: THREE.BufferGeometry[] = [];
@@ -455,7 +459,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     box(x, z, 0.4, 0.4);
   };
   const addTowel = (x: number, z: number, yaw: number, accent: string) => {
-    if (cave?.nearSite(x, z)) return;
+    if (cave?.nearSite(x, z) || nearConn(x, z)) return;
     const ac = new THREE.Color(accent);
     const g = new THREE.BoxGeometry(0.85, 0.03, 1.8); g.translate(0, 0.015, 0);
     const p = paint(g, (t) => (Math.floor(t / 2) % 2 ? WHITE : ac));
