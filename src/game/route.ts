@@ -203,8 +203,16 @@ export function farDist(x: number, z: number): number {
   return Math.sqrt(best);
 }
 
-/** terrain height: natural hills, levelled and blended into the road corridor */
+/** extension points registered by offroad.ts (dirt trails, mountain + switchback road): keeps route.ts free of import cycles */
+export const hooks: { carve: ((x: number, z: number, h: number) => number) | null; sd: ((x: number, z: number) => number) | null } = { carve: null, sd: null };
+
+/** terrain height: natural hills, levelled and blended into the road corridor, then the off-road / mountain layer */
 export function terrainH(x: number, z: number): number {
+  const h = terrainBase(x, z);
+  return hooks.carve ? hooks.carve(x, z, h) : h;
+}
+/** terrain height before the dirt trails / mountain were added */
+export function terrainBase(x: number, z: number): number {
   const b = baseH(x, z);
   const q = queryRoute(x, z);
   if (q) {
@@ -232,6 +240,7 @@ export function routeGroundH(x: number, z: number): number | null {
   if (x < ISLAND.xE + 120) {
     const q = queryRoute(x, z);
     if (q && q.d <= q.hw + 0.9) return q.y;
+    if (q && q.d <= q.hw + 3.2 && x < ISLAND.xE + 20) return lerp(q.y, terrainH(x, z), ss(q.hw + 0.9, q.hw + 3.2, q.d)); // smooth step down through a guardrail gap
     if (Math.hypot(x - BULB.x, z - BULB.z) <= BULB.r + 0.5) return BULB.y;
     if (x < ISLAND.xE + 20) return Math.max(terrainH(x, z), sandH(x));
   }
@@ -250,6 +259,7 @@ export function routeSdFree(x: number, z: number): number {
     const q = queryRoute(x, z);
     if (q) sd = Math.min(sd, q.d - q.hw);
     sd = Math.min(sd, Math.hypot(x - BULB.x, z - BULB.z) - BULB.r + 0.4);
+    if (hooks.sd) sd = Math.min(sd, hooks.sd(x, z)); // dirt trails, guardrail gaps, mountain road + lookouts
   }
   return sd;
 }

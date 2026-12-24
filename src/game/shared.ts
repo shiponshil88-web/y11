@@ -61,6 +61,8 @@ export const bridge = {
   /** the player's car (shown as a separate marker while the player is on foot) */
   car: { x: 0, z: 0, yaw: 0 },
   cars: [] as readonly MapCar[],
+  /** the player's active campsites (G key): live list shared with the minimap / full map */
+  camps: [] as readonly { x: number; z: number; yaw: number }[],
   peds: [] as readonly { x: number; z: number }[],
   /** React <-> engine hooks for the dealership overlay */
   ui: {

@@ -8,7 +8,10 @@ import { P, RING_IN, RING_OUT, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, sig
 import { drawMallPlot, drawBag } from './mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './dealerMapDraw';
 import { NATURE_MAP, BR, CONN_Z } from './route';
-import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, BRIDGE_COL, FOREST_COL } from './natureMapDraw';
+import { OFFROAD_MAP } from './offroad';
+import { loose, inWild } from './offroad';
+import { Camps, MAX_CAMPS } from './camps';
+import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL } from './natureMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawPumpGlyph, drawHouseGlyph, drawVillaDot } from './villaMapDraw';
 import { villaStore, villaTag } from './villaStore';
 import { buildCity, type City } from './city';
@@ -194,8 +197,11 @@ function boot(host: HTMLElement): () => void {
   // drift effects: 300-quad ring buffer of skid marks + pooled tyre smoke
   const skids = new SkidMarks(scene, 300);
   const smoke = new TireSmoke(scene, 160);
+  const dust = new TireSmoke(scene, 240, true); // soft brown dust behind the tyres on dirt trails / forest floor
+  const camps = new Camps(scene, city.groundH); // player campsites (G): tent + fire ring + BBQ, max 3
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
+  bridge.camps = camps.list;
   bridge.playing = false;
   bridge.paused = false;
 
@@ -269,7 +275,7 @@ function boot(host: HTMLElement): () => void {
     mode: 'title' as 'title' | 'play',
     x: START_X, z: START_Z, yaw: 0, vx: 0, vz: -26, speed: 26, vf: 26, vl: 0, steer: 0, grip: 8,
     score: 0, dist: 0, invuln: 0, shake: 0, camMode: 0, camYaw: 0,
-    muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0,
+    muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0, roll: 0, dirt: 0,
     onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
     fuel: 100, fuelWarn: 0, // fuel tank 0..100 % (drains while driving; EDENFALL FUEL refills it) + low-fuel warning level already shown
     hs: 0, vibT: 0, // high-speed vibration level (0 below 120 km/h, ramps smoothly to 1 at ~250 km/h) + vibration clock
@@ -345,6 +351,24 @@ function boot(host: HTMLElement): () => void {
       toast('PARKING…');
     }
   }
+  /* ---- G: pitch camp & light fire (Pine Forest · off-road trails · mountains) / pack a camp up again */
+  const CAMP_NEAR = 8;
+  function pressG() {
+    if (refuel.on) return;
+    if (!S.onFoot) { toast('STEP OUT OF THE CAR (F) IN THE PINE FOREST, ON AN OFF-ROAD TRAIL OR UP THE MOUNTAIN · THEN PRESS [G] TO CAMP'); return; }
+    const near = camps.nearest(walker.x, walker.z, CAMP_NEAR);
+    if (near >= 0) {
+      camps.remove(near); sfx(audio, 'clink');
+      toast(`CAMP PACKED UP · ${camps.list.length} / ${MAX_CAMPS} CAMPS ACTIVE`);
+      return;
+    }
+    if (!inWild(walker.x, walker.z)) { toast('CAMPING IS ALLOWED IN THE PINE FOREST, ON THE OFF-ROAD TRAILS AND IN THE MOUNTAINS · CROSS THE SUSPENSION BRIDGE'); return; }
+    if (camps.list.length >= MAX_CAMPS) { toast(`${MAX_CAMPS} / ${MAX_CAMPS} CAMPS ACTIVE · WALK TO A CAMP AND PRESS [G] TO PACK IT UP`); return; }
+    const yaw = walker.fpv ? walker.camYaw : walker.yaw;
+    camps.spawn(walker.x - Math.sin(yaw) * 3.2, walker.z - Math.cos(yaw) * 3.2, yaw);
+    sfx(audio, 'coin');
+    toast(`CAMP PITCHED · FIRE LIT · ${camps.list.length} / ${MAX_CAMPS} CAMPS`);
+  }
   const startEl = $('start');
   $('startPrompt').textContent = 'PRESS ANY KEY TO START';
   $('startPrompt').classList.add('blink');
@@ -377,6 +401,7 @@ function boot(host: HTMLElement): () => void {
         else S.camMode = (S.camMode + 1) % 4;
         break;
       case 'KeyF': pressF(); break;
+      case 'KeyG': if (S.mode === 'play') pressG(); break; // pitch camp & light fire / pack up camp (forest, trails, mountains)
       case 'KeyU': musicPlayer.openPicker(); break; // import songs from the PC
       case 'KeyP': musicPlayer.toggle(); break; // play / pause
       case 'KeyN': // next track; with no music loaded (or Shift+N) it is the mute switch
@@ -437,6 +462,7 @@ function boot(host: HTMLElement): () => void {
     if (time.t > 1) time.t -= 1;
   }
   const yellowBase = new THREE.Color(0xf5c518);
+  let campClock = performance.now();
   function applyEnvironment() {
     sampleEnv(mod(time.t, 1));
     (scene.background as THREE.Color).copy(ENV.hor);
@@ -487,6 +513,8 @@ function boot(host: HTMLElement): () => void {
     city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
     city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
     city.nature.update(ENV.lamp, nowMs / 1000);
+    camps.update(Math.min(0.1, Math.max(0, (nowMs - campClock) / 1000)), nowMs / 1000, ENV.lamp);
+    campClock = nowMs;
     cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
     city.poolMat.opacity = ENV.lamp * 0.5;
@@ -581,6 +609,7 @@ function boot(host: HTMLElement): () => void {
       }
       vf = clamp(vf, -spec.revMax, spec.maxSpeed);
     }
+    if (play && S.dirt) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (1.6 + Math.abs(vf) * 0.035) * dt); // loose dirt: extra rolling resistance
     S.throttle = throttle;
     // recompose along old axes
     S.vx = fx * vf + rx2 * vl;
@@ -618,6 +647,10 @@ function boot(host: HTMLElement): () => void {
     S.z += S.vz * dt;
   }
 
+  // 4-wheel spring state (FL, FR, RL, RR): height, velocity, last ground height, smoothed ground velocity
+  const WY = [0, 0, 0, 0], WV = [0, 0, 0, 0], WT = [0, 0, 0, 0], WTV = [0, 0, 0, 0];
+  let wReady = false;
+  const SUS_K = 520, SUS_C = 2 * 0.82 * Math.sqrt(520);
   function updatePlayer(dt: number) {
     const play = S.mode === 'play';
     let impact = 0;
@@ -672,17 +705,33 @@ function boot(host: HTMLElement): () => void {
     S.invuln = Math.max(0, S.invuln - dt);
     S.shake = Math.max(0, S.shake - dt * 1.6);
 
-    // ride over the kerb ramps: sample the ground under the front and rear axles
-    const fyx = -Math.sin(S.yaw), fyz = -Math.cos(S.yaw);
-    const ah = spec.wheelBase / 2;
-    const hF = city.groundH(S.x + fyx * ah, S.z + fyz * ah), hR = city.groundH(S.x - fyx * ah, S.z - fyz * ah);
-    const gTarget = (hF + hR) / 2, pTarget = Math.atan2(hF - hR, spec.wheelBase);
-    S.gy += (gTarget - S.gy) * (1 - Math.exp(-dt * 30));
-    S.pitch += (pTarget - S.pitch) * (1 - Math.exp(-dt * 20));
+    // 4-WHEEL SUSPENSION: the ground is sampled under FL / FR / RL / RR; every corner is a damped spring (with the ground's own motion fed
+    // forward so steady climbs never sag), so pitch and roll glide over off-road bumps and hills instead of jerking with the axles
+    const fyx = -Math.sin(S.yaw), fyz = -Math.cos(S.yaw), rtx = Math.cos(S.yaw), rtz = -Math.sin(S.yaw);
+    const ah = spec.wheelBase / 2, tw = 0.82;
+    S.dirt = S.mode === 'play' && !S.onFoot ? loose(S.x, S.z) : 0;
+    for (let w = 0; w < 4; w++) {
+      const fs = w < 2 ? 1 : -1, rs = w % 2 ? 1 : -1; // FL, FR, RL, RR
+      const T = city.groundH(S.x + fyx * ah * fs + rtx * tw * rs, S.z + fyz * ah * fs + rtz * tw * rs);
+      if (!wReady || Math.abs(T - WY[w]) > 2.5) { WY[w] = T; WV[w] = 0; WT[w] = T; WTV[w] = 0; continue; } // teleport / first frame: snap
+      const dtc = Math.max(dt, 1e-3);
+      WTV[w] += ((T - WT[w]) / dtc - WTV[w]) * (1 - Math.exp(-dt * 12)); // smoothed ground velocity
+      WT[w] = T;
+      const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+      for (let k = 0; k < n; k++) {
+        WV[w] += (SUS_K * (T - WY[w]) + SUS_C * (WTV[w] - WV[w])) * h;
+        WY[w] += WV[w] * h;
+      }
+    }
+    wReady = true;
+    const hFront = (WY[0] + WY[1]) / 2, hRear = (WY[2] + WY[3]) / 2, hLeft = (WY[0] + WY[2]) / 2, hRight = (WY[1] + WY[3]) / 2;
+    S.gy = (hFront + hRear) / 2;
+    S.pitch = Math.atan2(hFront - hRear, spec.wheelBase);
+    S.roll = Math.atan2(hRight - hLeft, tw * 2);
     // body micro-vibration (render-only: never feeds back into the physics)
     player.position.set(S.x, S.gy + S.hs * 0.011 * VB.y, S.z);
     const roll = clamp(-S.vl * 0.012 * spec.roll, -0.09 * spec.roll, 0.09 * spec.roll);
-    player.rotation.set(S.pitch + S.hs * 0.0042 * VB.p, S.yaw, roll + S.hs * 0.0058 * VB.r);
+    player.rotation.set(S.pitch + S.hs * 0.0042 * VB.p, S.yaw, S.roll + roll + S.hs * 0.0058 * VB.r);
     player.visible = !(S.invuln > 0 && Math.floor(performance.now() / 70) % 2 === 0 && S.camMode !== 1 && S.camMode !== 2);
   }
 
@@ -715,9 +764,16 @@ function boot(host: HTMLElement): () => void {
         smoke.emit(w, dt, wx, wz, S.vx, S.vz, driftAmt);
       } else skids.release(w);
     }
-    smoke.setLight(clamp((ENV.elev + 0.1) / 0.5, 0, 1));
+    // brown dust kicked up behind the rear tyres on dirt trails, gravel and the forest floor
+    for (let w = 0; w < 2; w++) {
+      const lx = REAR_X[w], wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
+      if (driving && !S.parking && S.speed > 2.2 && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.3, city.groundH(wx, wz));
+    }
+    const dayL = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
+    smoke.setLight(dayL); dust.setLight(dayL);
     skids.update(dt);
     smoke.update(dt);
+    dust.update(dt);
   }
 
   /* ------------------------------------------------------------------ traffic hooks */
@@ -1065,6 +1121,7 @@ function boot(host: HTMLElement): () => void {
     // SUSPENSION BRIDGE + PINE FOREST HIGHWAY
     pinAt(NATURE_MAP.pins.bridge.x, NATURE_MAP.pins.bridge.z, 'SUSPENSION BRIDGE', '#fbbf24', 'rgba(30,22,6,.92)', BRIDGE_COL, (x, y, sz) => drawBridgeGlyph(mm, x, y, sz));
     pinAt(NATURE_MAP.pins.forest.x, NATURE_MAP.pins.forest.z, 'PINE FOREST HWY', '#10b981', 'rgba(4,26,16,.92)', FOREST_COL, (x, y, sz) => drawPineGlyph(mm, x, y, sz));
+    pinAt(OFFROAD_MAP.pin.x, OFFROAD_MAP.pin.z, 'MOUNTAIN ROAD', '#f59e0b', 'rgba(32,20,6,.92)', MOUNTAIN_COL, (x, y, sz) => drawMountainGlyph(mm, x, y, sz));
     // APEX MOTORS dealership
     pinAt(city.minimap.dealer.pin.x, city.minimap.dealer.zF + 8, 'APEX MOTORS', '#ff7a1a', 'rgba(24,10,4,.92)', '#ffc08a', (x, y, sz) => drawCarGlyph(mm, x, y, sz));
     // BONNIE'S PUH beach crystal cave, exact mouth coordinates (x -480, z 462)
@@ -1077,6 +1134,17 @@ function boot(host: HTMLElement): () => void {
       const sx = Rpx + s * (dx * cy - dz * sy), sy2 = Rpx + s * (dx * sy + dz * cy);
       if (Math.hypot(sx - Rpx, sy2 - Rpx) > Rpx - 8 * DPR) continue;
       drawVillaDot(mm, sx, sy2, 5 * DPR, villaStore.owns(v.id), Math.hypot(dx, dz) < 85 ? '#' + String(v.id).padStart(2, '0') : undefined, 6.2 * DPR);
+    }
+    // your active campsites (tent + fire), up to 3
+    for (const cp of camps.list) {
+      const dx = cp.x - act.x, dz = cp.z - act.z;
+      let sx = s * (dx * cy - dz * sy), sy2 = s * (dx * sy + dz * cy);
+      const d = Math.hypot(sx, sy2), lim = Rpx - 10 * DPR;
+      if (d > lim) { sx *= lim / d; sy2 *= lim / d; }
+      mm.save();
+      mm.shadowColor = '#fb923c'; mm.shadowBlur = 9 * DPR;
+      drawCampGlyph(mm, Rpx + sx, Rpx + sy2, 6.4 * DPR);
+      mm.restore();
     }
     if (S.onFoot) {
       // pedestrians (tiny dots) + where the car is parked
@@ -1351,6 +1419,12 @@ function boot(host: HTMLElement): () => void {
       key = 'gnear';
       html = 'EDENFALL FUEL · pull into a <b style="color:#6ee7b7">PUMP BAY</b> · 20 CC — FULL TANK';
       edge = 'rgba(52,211,153,.5)'; glow = 'rgba(16,185,129,.25)';
+    } else if (S.mode === 'play' && S.onFoot && inWild(walker.x, walker.z)) {
+      const G = '<b style="color:#fb923c">[G]</b>', near = camps.nearest(walker.x, walker.z, CAMP_NEAR);
+      if (near >= 0) { key = 'cpk' + camps.list.length; html = `Press ${G} to Pack Up Camp · <b style="color:#fcd34d">${camps.list.length}/${MAX_CAMPS}</b>`; }
+      else if (camps.list.length >= MAX_CAMPS) { key = 'cfull'; html = `${MAX_CAMPS}/${MAX_CAMPS} camps · walk to a camp &amp; press ${G} to pack it up`; }
+      else { key = 'cmp'; html = `Press ${G} to Pitch Camp &amp; Light Fire`; }
+      edge = 'rgba(251,146,60,.7)'; glow = 'rgba(249,115,22,.38)';
     }
     if (key !== actKey) {
       actKey = key;
@@ -1437,7 +1511,7 @@ function boot(host: HTMLElement): () => void {
     bridge.cars = [];
     cancelAnimationFrame(raf);
     cleanups.forEach((f) => f());
-    skids.dispose(); smoke.dispose();
+    skids.dispose(); smoke.dispose(); dust.dispose(); camps.clear();
     musicPlayer.detach();
     audio?.ctx.close().catch(() => null);
     composer.dispose();

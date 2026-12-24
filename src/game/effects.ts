@@ -126,8 +126,12 @@ export class TireSmoke {
   private head = 0;
   private readonly acc = [0, 0];
 
-  constructor(scene: THREE.Scene, n = 160) {
+  private readonly dust: boolean;
+
+  /** `dust`: soft brown earth puffs (off-road) instead of grey tyre smoke */
+  constructor(scene: THREE.Scene, n = 160, dust = false) {
     this.N = n;
+    this.dust = dust;
     const f = () => new Float32Array(n);
     this.px = f(); this.py = f(); this.pz = f(); this.vx = f(); this.vy = f(); this.vz = f();
     this.age = f().fill(1); this.life = f().fill(1); this.s0 = f(); this.s1 = f(); this.a0 = f(); this.rot = f(); this.rotV = f();
@@ -142,7 +146,7 @@ export class TireSmoke {
     g.setAttribute('iPos', this.iPos);
     g.setAttribute('iData', this.iData);
     g.instanceCount = n;
-    this.tint = new THREE.Color(0.7, 0.7, 0.72);
+    this.tint = dust ? new THREE.Color(0.52, 0.4, 0.28) : new THREE.Color(0.7, 0.7, 0.72);
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: false,
       uniforms: { uTint: { value: this.tint } },
@@ -180,22 +184,22 @@ export class TireSmoke {
   }
 
   /** 0 (night) .. 1 (bright day): keeps the smoke from glowing white in the dark */
-  setLight(day: number) { const v = 0.2 + 0.58 * day; this.tint.setRGB(v, v, v * 1.03); }
+  setLight(day: number) { const v = 0.2 + 0.58 * day; if (this.dust) this.tint.setRGB(v * 0.92, v * 0.72, v * 0.5); else this.tint.setRGB(v, v, v * 1.03); }
 
   /** emit puffs from one rear tyre; `rate` in particles / second */
-  emit(wheel: number, dt: number, x: number, z: number, carVx: number, carVz: number, strength: number) {
-    this.acc[wheel] += dt * (14 + 46 * strength);
+  emit(wheel: number, dt: number, x: number, z: number, carVx: number, carVz: number, strength: number, y = 0) {
+    this.acc[wheel] += dt * (this.dust ? 7 + 30 * strength : 14 + 46 * strength);
     while (this.acc[wheel] >= 1) {
       this.acc[wheel] -= 1;
       const i = this.head;
       this.head = (this.head + 1) % this.N;
       const r = Math.random;
-      this.px[i] = x + (r() - 0.5) * 0.3; this.py[i] = 0.12 + r() * 0.12; this.pz[i] = z + (r() - 0.5) * 0.3;
+      this.px[i] = x + (r() - 0.5) * 0.3; this.py[i] = y + 0.12 + r() * 0.12; this.pz[i] = z + (r() - 0.5) * 0.3;
       this.vx[i] = carVx * 0.22 + (r() - 0.5) * 1.1; this.vz[i] = carVz * 0.22 + (r() - 0.5) * 1.1;
       this.vy[i] = 0.55 + r() * 0.95;
       this.age[i] = 0; this.life[i] = 1.1 + r() * 1.1;
-      this.s0[i] = 0.6 + r() * 0.5; this.s1[i] = 2.0 + r() * 1.3 + strength * 1.0;
-      this.a0[i] = 0.16 + 0.26 * strength;
+      this.s0[i] = 0.6 + r() * 0.5; this.s1[i] = (this.dust ? 2.6 : 2.0) + r() * 1.3 + strength * 1.0;
+      this.a0[i] = this.dust ? 0.1 + 0.2 * strength : 0.16 + 0.26 * strength;
       this.rot[i] = r() * 6.283; this.rotV[i] = (r() - 0.5) * 0.9;
     }
   }

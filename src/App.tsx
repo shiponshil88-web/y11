@@ -4,7 +4,8 @@ import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ, VILLAS, VD, GAS, VILLA_PRICE } from './game/config';
 import { musicPlayer } from './game/music';
 import { NATURE_MAP } from './game/route';
-import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, BRIDGE_COL, FOREST_COL } from './game/natureMapDraw';
+import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL, TRAIL_COL } from './game/natureMapDraw';
+import { OFFROAD_MAP } from './game/offroad';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawHouseGlyph, drawPumpGlyph, villaColor } from './game/villaMapDraw';
@@ -369,6 +370,24 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         haloT('PINE FOREST ISLAND', toX(-2130), toY(-640), '#86efac', fsI);
         if (v.k >= 1.4) haloT('CONNECTOR HIGHWAY', toX(-470), toY(-236), '#fde68a', Math.max(8, fsI * 0.5));
         if (v.k >= 1.4) haloT('SUSPENSION BRIDGE ▸', toX(-1100), toY(-246), '#fde68a', Math.max(8, fsI * 0.55));
+        // OFF-ROAD EXPANSION: mountain switchbacks, dirt trails, trailhead gaps, summit lookout
+        const O = OFFROAD_MAP;
+        natPin(O.pin.x, O.pin.z, O.pin.name, '9 HAIRPINS · SCENIC TURNOUTS · SUMMIT LOOKOUT', '#f59e0b', 'rgba(32,20,6,.92)', MOUNTAIN_COL, (x, y, s) => drawMountainGlyph(ctx, x, y, s));
+        haloT('MOUNTAIN RANGE', toX(O.mountain.cx), toY(O.mountain.peakZ - 40), '#fde68a', fsI * 0.8);
+        if (v.k >= 1.2) for (const t of O.trails) { if (t.id === 'X2' || t.id === 'L') continue; const m = t.path[Math.floor(t.path.length / 2)]; haloT(t.name, toX(m[0]), toY(m[1]), TRAIL_COL, Math.max(8, fsI * 0.5)); }
+        if (v.k >= 1.2) { const m = O.trails[4].path[Math.floor(O.trails[4].path.length / 2)]; haloT('SUMMIT LINK TRAIL', toX(m[0]), toY(m[1]), TRAIL_COL, Math.max(8, fsI * 0.45)); }
+        if (v.k >= 2) for (const g of O.gaps) haloT(`TRAILHEAD ${g.id}`, toX(g.x), toY(g.z) + (g.id % 2 ? -11 : 12), '#fdba74', Math.max(7, fsI * 0.4));
+        if (v.k >= 1.6) haloT('SUMMIT LOOKOUT', toX(O.summit.x), toY(O.summit.z) - 18, '#fde68a', Math.max(8, fsI * 0.5));
+        // the player's campsites (G key)
+        bridge.camps.forEach((cp, i) => {
+          const cx = toX(cp.x), cy = toY(cp.z);
+          const pr = Math.max(7, Math.min(13, 2.4 * sc + 5)), pulse = 0.5 + 0.5 * Math.sin(now / 300);
+          ctx.save();
+          ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 10 + 8 * pulse;
+          drawCampGlyph(ctx, cx, cy, pr);
+          ctx.restore();
+          haloT(`CAMP ${i + 1}`, cx, cy + pr * 2.0, '#fdba74', Math.max(8, Math.min(13, 1.6 * sc + 6)));
+        });
       }
 
       // EDENFALL FUEL pin
@@ -521,6 +540,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <button className={btn + ' !text-teal-200'} onClick={() => api.current.district()} title="Show the 25-villa district (north of the city)">⌂ VILLA DISTRICT</button>
           <button className={btn + ' !text-amber-200'} onClick={() => api.current.bridgeView()} title="Show the connector highway and the suspension bridge">🌉 BRIDGE</button>
           <button className={btn + ' !text-green-300'} onClick={() => api.current.forestView()} title="Show the pine forest highway on the far-side island">🌲 PINE FOREST</button>
+          <button className={btn + ' !text-amber-300'} onClick={() => api.current.goTo(OFFROAD_MAP.mountain.cx, -560, 4)} title="Zoom to the mountain switchbacks, dirt trails and summit lookout">⛰ MOUNTAINS</button>
           <button className={btn + ' !text-emerald-300'} onClick={() => api.current.goTo(GAS.canopy.x0 + 21, 34, 5)} title="Zoom to the EDENFALL FUEL gas station">⛽ FUEL</button>
           <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
         </div>
@@ -843,6 +863,7 @@ export default function App() {
         <div className="mt-6 text-[11px] sm:text-xs opacity-75 leading-6 normal-case px-6">
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
           C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
+          <span className="text-amber-300">PINE FOREST OFF-ROAD: 6 open guardrail gaps lead onto 2 dirt trails &amp; the mountain switchbacks · step out (F) anywhere in the forest, trails or mountains and press G to pitch camp &amp; light a fire (3 camps max · G near a camp packs it up)</span><br />
           Drive west to the open sunset beach &amp; pier · take the CONNECTOR HIGHWAY (2nd ST, west) over the SUSPENSION BRIDGE to the PINE FOREST HIGHWAY · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />

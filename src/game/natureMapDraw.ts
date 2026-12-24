@@ -1,4 +1,5 @@
 import { NATURE_MAP, naturalH, vnoise, BR, CONN_Z } from './route';
+import { OFFROAD_MAP, mtnRise } from './offroad';
 
 /**
  * NATURE EXPANSION on the maps: the connector highway, the SUSPENSION BRIDGE and the PINE FOREST HIGHWAY over the far-side island.
@@ -6,6 +7,8 @@ import { NATURE_MAP, naturalH, vnoise, BR, CONN_Z } from './route';
  */
 export const BRIDGE_COL = '#fde68a';
 export const FOREST_COL = '#34d399';
+export const MOUNTAIN_COL = '#fcd34d';
+export const TRAIL_COL = '#c68a52';
 
 let layer: { canvas: HTMLCanvasElement; x0: number; z0: number; w: number; h: number } | null = null;
 /** the island as a small raster (sea cells stay transparent so the ocean shows through); built once and shared by both maps */
@@ -27,6 +30,12 @@ function islandLayer() {
         const n = vnoise(x / 48, z / 48), hf = Math.min(1, hh / 38);
         // deep conifer green, a touch lighter on the high ground; darker mottling = denser forest
         r = 20 + 26 * hf + 10 * n; gg = 60 + 46 * hf + 16 * n; b = 28 + 20 * hf + 6 * n;
+        // the mountain massif: grey-brown rock, lighter towards the summit
+        const rise = mtnRise(x, z);
+        if (rise > 2) {
+          const u = Math.min(1, rise / 40), top = Math.min(1, rise / 150), nn = 0.85 + 0.3 * vnoise(x / 14, z / 14);
+          r = (r + (118 + 70 * top - r) * u) * nn; gg = (gg + (104 + 66 * top - gg) * u) * nn; b = (b + (88 + 58 * top - b) * u) * nn;
+        }
       }
       d[k] = r; d[k + 1] = gg; d[k + 2] = b; d[k + 3] = 255;
     }
@@ -53,6 +62,37 @@ export function drawNatureBase(g: CanvasRenderingContext2D, px: number) {
   g.strokeStyle = 'rgba(250,204,21,.9)'; g.lineWidth = Math.max(1.6, 0.7 * px); g.setLineDash([Math.max(8, 3 * px), Math.max(6, 2 * px)]); g.stroke(path); g.setLineDash([]);
   g.fillStyle = '#7283ad'; g.strokeStyle = '#05080f'; g.lineWidth = Math.max(3, 1 * px);
   g.beginPath(); g.arc(N.bulb.x, N.bulb.z, N.bulb.r, 0, Math.PI * 2); g.fill(); g.stroke();
+
+  // ---- DIRT OFF-ROAD TRAILS (2 loops + crossover + summit link): dark casing, earthy brown core, dashed tyre-rut highlight
+  const O = OFFROAD_MAP;
+  for (const t of O.trails) {
+    const tp = new Path2D();
+    t.path.forEach(([x, z], i) => (i ? tp.lineTo(x, z) : tp.moveTo(x, z)));
+    g.strokeStyle = '#1e1208'; g.lineWidth = Math.max(5.2, 1.9 * px); g.stroke(tp);
+    g.strokeStyle = TRAIL_COL; g.lineWidth = Math.max(3.2, 1.1 * px); g.stroke(tp);
+    g.strokeStyle = 'rgba(255,236,200,.55)'; g.lineWidth = Math.max(0.9, 0.34 * px); g.setLineDash([Math.max(5, 1.8 * px), Math.max(4, 1.5 * px)]); g.stroke(tp); g.setLineDash([]);
+  }
+  // ---- MOUNTAIN SWITCHBACK ROAD + scenic turnouts + summit lookout
+  {
+    const mp = new Path2D();
+    O.mountain.path.forEach(([x, z], i) => (i ? mp.lineTo(x, z) : mp.moveTo(x, z)));
+    g.strokeStyle = '#05080f'; g.lineWidth = Math.max(7, 2.3 * px); g.stroke(mp);
+    g.strokeStyle = '#b4b9c9'; g.lineWidth = Math.max(4.6, 1.5 * px); g.stroke(mp);
+    g.strokeStyle = 'rgba(250,204,21,.9)'; g.lineWidth = Math.max(1.1, 0.4 * px); g.setLineDash([Math.max(5, 1.8 * px), Math.max(4, 1.4 * px)]); g.stroke(mp); g.setLineDash([]);
+    for (const p of O.pads) {
+      g.fillStyle = '#b4b9c9'; g.strokeStyle = '#05080f'; g.lineWidth = Math.max(1.6, 0.6 * px);
+      g.beginPath(); g.arc(p.x, p.z, Math.max(p.r, 3.4 * px), 0, Math.PI * 2); g.fill(); g.stroke();
+    }
+    const sm = O.summit;
+    g.fillStyle = '#fcd34d'; g.strokeStyle = '#05080f'; g.lineWidth = Math.max(1.4, 0.5 * px);
+    const r = Math.max(8, 3.2 * px);
+    g.beginPath(); g.moveTo(sm.x, sm.z - r); g.lineTo(sm.x + r * 0.9, sm.z + r * 0.7); g.lineTo(sm.x - r * 0.9, sm.z + r * 0.7); g.closePath(); g.fill(); g.stroke();
+  }
+  // ---- the 6 open guardrail gaps (trailheads)
+  for (const gp of O.gaps) {
+    g.fillStyle = '#fb923c'; g.strokeStyle = '#05080f'; g.lineWidth = Math.max(1.2, 0.45 * px);
+    g.beginPath(); g.arc(gp.x, gp.z, Math.max(5, 1.9 * px), 0, Math.PI * 2); g.fill(); g.stroke();
+  }
 
   // ---- CONNECTOR + SUSPENSION BRIDGE (z = -200): wide cream deck, twin towers, main cables
   const b = N.bridge, wDeck = Math.max(22, 6 * px);
@@ -97,5 +137,31 @@ export function drawPineGlyph(g: CanvasRenderingContext2D, x: number, y: number,
     g.beginPath(); g.moveTo(0, s * oy - s * 0.15); g.lineTo(s * w, s * (oy + 0.7)); g.lineTo(-s * w, s * (oy + 0.7)); g.closePath(); g.fill();
   }
   g.fillStyle = '#a16207'; g.fillRect(-s * 0.12, s * 0.9, s * 0.24, s * 0.4);
+  g.restore();
+}
+
+export function drawMountainGlyph(g: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  g.save();
+  g.translate(x, y);
+  g.fillStyle = '#d6b27a';
+  g.beginPath(); g.moveTo(-s * 1.05, s * 0.8); g.lineTo(-s * 0.35, -s * 0.55); g.lineTo(s * 0.2, s * 0.8); g.closePath(); g.fill();
+  g.fillStyle = MOUNTAIN_COL;
+  g.beginPath(); g.moveTo(-s * 0.1, s * 0.8); g.lineTo(s * 0.5, -s * 0.95); g.lineTo(s * 1.1, s * 0.8); g.closePath(); g.fill();
+  g.fillStyle = '#fff7e0';
+  g.beginPath(); g.moveTo(s * 0.5, -s * 0.95); g.lineTo(s * 0.72, -s * 0.38); g.lineTo(s * 0.5, -s * 0.5); g.lineTo(s * 0.3, -s * 0.38); g.closePath(); g.fill();
+  g.restore();
+}
+/** a player campsite marker: ringed tent + flame */
+export function drawCampGlyph(g: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  g.save();
+  g.translate(x, y);
+  g.fillStyle = 'rgba(30,14,4,.94)'; g.strokeStyle = '#fb923c'; g.lineWidth = Math.max(1, s * 0.2);
+  g.beginPath(); g.arc(0, 0, s * 1.2, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#fcd34d';
+  g.beginPath(); g.moveTo(0, -s * 0.75); g.lineTo(s * 0.8, s * 0.5); g.lineTo(-s * 0.8, s * 0.5); g.closePath(); g.fill();
+  g.fillStyle = '#7c2d12';
+  g.beginPath(); g.moveTo(0, -s * 0.05); g.lineTo(s * 0.26, s * 0.5); g.lineTo(-s * 0.26, s * 0.5); g.closePath(); g.fill();
+  g.fillStyle = '#ff5a1f';
+  g.beginPath(); g.arc(s * 0.95, s * 0.62, s * 0.3, 0, Math.PI * 2); g.fill();
   g.restore();
 }
