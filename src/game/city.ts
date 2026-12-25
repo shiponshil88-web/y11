@@ -11,6 +11,8 @@ import { buildVillas, type Villas } from './villas';
 import { buildGasStation, type Gas } from './gasStation';
 import { buildBeach, type Beach } from './beach';
 import { buildCave, type Cave } from './cave';
+import { buildDesert, type Desert } from './desertBuild';
+import { desertSdFree, PW as DESERT_PW } from './desertCore';
 import { buildBridge, type Bridge } from './bridge';
 import { buildForest, type Forest } from './forest';
 import type { RiverEnv } from './riverBuild';
@@ -64,6 +66,8 @@ export interface City {
   beach: Beach;
   /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
   cave: Cave;
+  /** GULF DESERT HIGHWAY + SAND DUNES (streamed dune terrain, highway, lamps, signs, rest stop, vegetation) */
+  desert: Desert;
   /** NATURE EXPANSION part 1: connector highway + suspension bridge (lamps / beacons) + pine forest highway (chevron sheeting) */
   nature: { update: (lamp: number, t: number, env?: RiverEnv) => void; bridge: Bridge; forest: Forest };
 }
@@ -99,9 +103,10 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   /* ------------------------------------------------------------------ road surface layers */
   const GROUND_X0 = -(BEACH_X0 + 10); // the open sand + ocean take over west of the west sidewalk
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4500 - GROUND_X0, 9000), new THREE.MeshStandardMaterial({ color: 0x252b3a, roughness: 0.95 }));
+  const GROUND_X1 = 560; // (east of here the streamed desert terrain takes over)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_X1 - GROUND_X0, 9000), new THREE.MeshStandardMaterial({ color: 0x252b3a, roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set((4500 + GROUND_X0) / 2, -0.05, 0);
+  ground.position.set((GROUND_X1 + GROUND_X0) / 2, -0.05, 0);
   ground.receiveShadow = true;
   root.add(ground);
 
@@ -159,6 +164,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
         -sdRoundBox(x, z, bcx, 0, bhx, BEACH_HZ, 14),
         -sdRoundBox(x, z, pcx, 0, phx, PIER.hw + 0.6, 0),
         -sdRoundBox(x, z, hcx, 0, hhx, PIER.headHw + 0.6, 0),
+        desertSdFree(x, z), // the east DESERT HIGHWAY corridor + the whole sand-dune box
         -routeSdFree(x, z), // the connector + suspension bridge deck and the pine forest highway (guardrail to guardrail)
       ),
     });
@@ -802,7 +808,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
         if (ok && w > 14 && d > 14) {
           // the tower that would stand on the VILLA PARKWAY (north end of Ave C) is generated and then removed: the road passes through the skyline
           const clearsParkway = lcz < -IN && Math.abs(lcx) < Math.min(w, 80) / 2 + VD.hw + 8;
-          const undo = clearsParkway ? ghostSnap() : null;
+          // ... and the towers on the DESERT HIGHWAY gate (east end of the central avenue, z = 0) are cleared the same way
+          const clearsDesert = lcx > IN && Math.abs(lcz) < Math.min(d, 80) / 2 + DESERT_PW + 10;
+          const undo = clearsParkway || clearsDesert ? ghostSnap() : null;
           makeBuilding(lcx, lcz, Math.min(w, 80), Math.min(d, 80), heightAt(lcx, lcz) * 0.85);
           undo?.();
         }
@@ -851,11 +859,15 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   // open-world forest: the only solid things on the island are trunks, big boulders / spires, big river stones and bridge railings
   obstacles.push({ minx: forest.colliders.minx - 6, maxx: forest.colliders.maxx + 6, minz: forest.colliders.minz - 6, maxz: forest.colliders.maxz + 6, sd: forest.colliders.sd });
 
+  /* GULF DESERT HIGHWAY + SAND DUNES east of the fringe ring (terrain is streamed around the camera) */
+  const desert = buildDesert(root, obstacles, { laneMat, yellowMat, roadTex: roadMat.map! });
+
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
   const groundH = (x: number, z: number): number => {
     const cg = cave.groundH(x, z); // underground floor while the player is inside Bonnie's Puh
     if (cg !== null) return cg;
+    if (x > 523.5) { const dg = desert.groundH(x, z); if (dg !== null) return dg; } // desert dunes + highway
     const rg = routeGroundH(x, z); // connector / approach / suspension bridge / forest highway
     if (rg !== null) return rg;
     let h = 0;
@@ -884,7 +896,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
-    beach, mall, dealer, cave, villas, gas,
+    beach, mall, dealer, cave, villas, gas, desert,
     nature: { update: (lamp: number, t: number, env?: RiverEnv) => { bridgeRig.update(lamp, t); forest.update(lamp, t, env); }, bridge: bridgeRig, forest },
   };
 }

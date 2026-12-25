@@ -6,6 +6,8 @@ import { musicPlayer } from './game/music';
 import { NATURE_MAP } from './game/route';
 import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL, TRAIL_COL, RIVER_COL, BRIDGE_WOOD } from './game/natureMapDraw';
 import { OFFROAD_MAP } from './game/offroad';
+import { DESERT_MAP, DX1 } from './game/desertCore';
+import { desertImage, drawDesertVector, drawDuneGlyph, drawHighwayGlyph, drawMajlisGlyph, DESERT_COL, CAMP_COL, DUNE_COL } from './game/desertMapDraw';
 import { RIVER_MAP } from './game/rivers';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
@@ -28,7 +30,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
   const zoomLabel = useRef<HTMLSpanElement>(null);
   // view = world point at the screen centre + zoom multiplier relative to "whole city fits the screen"
   const view = useRef({ x: 0, z: 0, k: 1 });
-  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {}, goTo: (_x: number, _z: number, _k: number) => {}, district: () => {}, bridgeView: () => {}, forestView: () => {} });
+  const api = useRef({ zoomBy: (_f: number) => {}, locate: () => {}, overview: () => {}, goTo: (_x: number, _z: number, _k: number) => {}, district: () => {}, bridgeView: () => {}, forestView: () => {}, desertView: () => {} });
   // villa selection (click a marker) + ownership refresh
   const [sel, setSel] = useState<number | null>(null);
   const selRef = useRef<number | null>(null);
@@ -45,7 +47,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
     // the overview frames the city AND the west beach / ocean (x = -800 .. R + 70)
     const WEST = 800, OV_X = (-WEST + (R + 70)) / 2;
     const fit = () => Math.min(w / (WEST + R + 70), h / (2 * (R + 70)));
-    const K_MIN = 0.75, K_MAX = 18;
+    const K_MIN = 0.2, K_MAX = 18;
 
     view.current = { x: OV_X, z: 0, k: 1 };
     const resize = () => {
@@ -76,8 +78,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
 
     const clampView = () => {
       const v = view.current, lim = R + 120;
-      v.x = Math.max(-2950, Math.min(lim, v.x)); // ... out to the far-side pine island
-      v.z = Math.max(-(-VD.zN + 120), Math.min(Math.max(lim, 820), v.z)); // the villa district lies north of the ring
+      v.x = Math.max(-2950, Math.min(DX1 + 200, v.x)); // ... west to the far-side pine island, east to the end of the DESERT HIGHWAY
+      v.z = Math.max(-1500, Math.min(Math.max(lim, 1500), v.z)); // the villa district lies north of the ring, the dune field spans z = ±1400
       v.k = Math.max(K_MIN, Math.min(K_MAX, v.k));
     };
     const zoomAt = (factor: number, mx: number, my: number) => {
@@ -101,6 +103,10 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       bridgeView: () => { // the connector highway + the whole suspension bridge
         const k = Math.min(w / 1180, h / 420) / fit();
         view.current = { x: -905, z: CONN_Z_MAP, k }; clampView();
+      },
+      desertView: () => { // the whole Gulf desert: highway, dunes, rest stop and the camp oasis
+        const k = Math.min(w / 3200, h / 2950) / fit();
+        view.current = { x: 1980, z: 0, k }; clampView();
       },
       forestView: () => { // the far-side island with the pine forest highway
         const k = Math.min(w / 1560, h / 1240) / fit();
@@ -189,6 +195,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       }
       // NATURE EXPANSION: pine island, forest highway, connector + suspension bridge
       drawNatureBase(ctx, px);
+      // GULF DESERT: hillshaded sand dunes + the 4-lane highway, rest stop and camp oasis valley
+      { const di = desertImage(); ctx.drawImage(di.canvas, di.x, di.z, di.w, di.h); drawDesertVector(ctx, px); }
       // road network
       ctx.fillStyle = '#2a3552'; ctx.fill(pRoad);
       // avenue centre lines
@@ -392,6 +400,22 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           ctx.restore();
           haloT(`CAMP ${i + 1}`, cx, cy + pr * 2.0, '#fdba74', Math.max(8, Math.min(13, 1.6 * sc + 6)));
         });
+        // DESERT HIGHWAY · SAND DUNES · DESERT CAMP: pins, region names, road signs, your desert camps
+        {
+          const DM = DESERT_MAP;
+          haloT('GULF DESERT', toX(2050), toY(-1060), '#fdba74', fsI * 1.1);
+          haloT('DESERT HIGHWAY ▸', toX(1180), toY(-70), '#fde68a', Math.max(9, fsI * 0.6));
+          natPin(DM.pin.x, DM.pin.z, DM.pin.name, DM.pin.sub, '#fbbf24', 'rgba(40,24,6,.92)', DESERT_COL, (x, y, s) => drawHighwayGlyph(ctx, x, y, s));
+          natPin(DM.rest.x, DM.rest.z, DM.rest.name, DM.rest.sub, '#10b981', 'rgba(4,28,20,.92)', '#a7f3d0', (x, y, s) => drawPumpGlyph(ctx, x, y, s));
+          natPin(DM.camp.x, DM.camp.z, DM.camp.name, DM.camp.sub, CAMP_COL, 'rgba(40,18,4,.92)', '#fed7aa', (x, y, s) => drawMajlisGlyph(ctx, x, y, s));
+          for (const dn of DM.dunes) natPin(dn.x, dn.z, dn.name, dn.sub, '#f59e0b', 'rgba(40,24,6,.92)', DUNE_COL, (x, y, s) => drawDuneGlyph(ctx, x, y, s));
+          if (v.k >= 1.2) for (const sg of DM.signs) haloT(sg.text, toX(sg.x), toY(sg.z) + 18, '#bbf7d0', Math.max(7, fsI * 0.42));
+          bridge.desertCamps.forEach((cp, i) => {
+            const cx = toX(cp.x), cy = toY(cp.z), pr = Math.max(7, Math.min(13, 2.4 * sc + 5)), pulse = 0.5 + 0.5 * Math.sin(now / 300);
+            ctx.save(); ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 10 + 8 * pulse; drawCampGlyph(ctx, cx, cy, pr); ctx.restore();
+            haloT(`DESERT CAMP ${i + 1}`, cx, cy + pr * 2.0, '#fdba74', Math.max(8, Math.min(13, 1.6 * sc + 6)));
+          });
+        }
       }
 
       // EDENFALL FUEL pin
@@ -533,7 +557,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="text-xl font-black tracking-widest text-cyan-300 sm:text-2xl">CITY MAP</div>
-          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · SUSPENSION BRIDGE · PINE FOREST HIGHWAY · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS · PALM GROVE VILLAS · EDENFALL FUEL</div>
+          <div className="text-[10px] text-fuchsia-300 opacity-90 sm:text-xs">EDENFALL METROPOLIS // 4 × 4 GRID · 16 PLOTS · EDENFALL GALLERIA MALL · WEST BEACH &amp; OCEAN · SUSPENSION BRIDGE · PINE FOREST HIGHWAY · BONNIE'S PUH CRYSTAL CAVE · APEX MOTORS · PALM GROVE VILLAS · EDENFALL FUEL · DESERT HIGHWAY · SAND DUNES · DESERT CAMP</div>
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
           <button className={btn} onClick={() => api.current.zoomBy(1 / 1.5)} title="Zoom out">−</button>
@@ -544,6 +568,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <button className={btn + ' !text-teal-200'} onClick={() => api.current.district()} title="Show the 25-villa district (north of the city)">⌂ VILLA DISTRICT</button>
           <button className={btn + ' !text-amber-200'} onClick={() => api.current.bridgeView()} title="Show the connector highway and the suspension bridge">🌉 BRIDGE</button>
           <button className={btn + ' !text-green-300'} onClick={() => api.current.forestView()} title="Show the pine forest highway on the far-side island">🌲 PINE FOREST</button>
+          <button className={btn + ' !text-orange-300'} onClick={() => api.current.desertView()} title="Show the Desert Highway, sand dunes, rest stop and the desert camp oasis">🏜 DESERT</button>
           <button className={btn + ' !text-amber-300'} onClick={() => api.current.goTo(OFFROAD_MAP.mountain.cx, -560, 4)} title="Zoom to the mountain switchbacks, dirt trails and summit lookout">⛰ MOUNTAINS</button>
           <button className={btn + ' !text-emerald-300'} onClick={() => api.current.goTo(GAS.canopy.x0 + 21, 34, 5)} title="Zoom to the EDENFALL FUEL gas station">⛽ FUEL</button>
           <button className={btn + ' !text-rose-300'} onClick={onClose} title="Close map (M or Esc)">✕ CLOSE</button>
@@ -615,6 +640,8 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#8b5e34]" />PIER</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-200" />SUSPENSION BRIDGE · CONNECTOR HWY</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-800" />PINE FOREST · FOREST HIGHWAY</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-300" />DESERT HIGHWAY · SAND DUNES</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-orange-500" />DESERT CAMP OASIS · DESERT STOP</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH · BEACH CRYSTAL CAVE</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />APEX MOTORS DEALERSHIP</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-400" />VILLA · AVAILABLE (400 CC)</span>
@@ -868,6 +895,7 @@ export default function App() {
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
           C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
           <span className="text-amber-300">PINE FOREST OFF-ROAD: 6 open guardrail gaps lead onto 2 dirt trails &amp; the mountain switchbacks · step out (F) anywhere in the forest, trails or mountains and press G to pitch camp &amp; light a fire (3 camps max · G near a camp packs it up)</span><br />
+          <span className="text-orange-300">GULF DESERT: the DESERT HIGHWAY leaves the east end of the central avenue · 4 lanes, amber streetlamps, DESERT STOP fuel &amp; rest · leave the tarmac to dune-bash &amp; drift (golden sand plumes) · step out (F) anywhere on the dunes and press G to set up a Gulf Desert Camp (3 max) · the MAIN DESERT CAMP OASIS lies in a dune valley south of the highway</span><br />
           Drive west to the open sunset beach &amp; pier · take the CONNECTOR HIGHWAY (2nd ST, west) over the SUSPENSION BRIDGE to the PINE FOREST HIGHWAY · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />

@@ -32,6 +32,10 @@ import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
 import { musicPlayer } from './music';
+import { DesertCamps, MAX_DESERT_CAMPS } from './desertCamps';
+import { SandFx } from './sandFx';
+import { sandAmt, inDesert, inRestStop, pavedDist, DESERT_MAP, DX0, CAMP } from './desertCore';
+import { desertImage, drawDesertVector, drawDuneGlyph, drawHighwayGlyph, drawMajlisGlyph, DESERT_COL, CAMP_COL, DUNE_COL } from './desertMapDraw';
 import { economy } from './economy';
 
 const CAR_R = 1.05;
@@ -299,9 +303,15 @@ function boot(host: HTMLElement): () => void {
   const dust = new TireSmoke(scene, 320, true); // soft brown dust behind the tyres on dirt trails / forest floor
   const spray = new TireSmoke(scene, 260, false, true); // white water spray kicked up when the wheels plough through a river crossing
   const camps = new Camps(scene, city.groundH); // player campsites (G): tent + fire ring + BBQ, max 3
+  const desert = city.desert; // GULF DESERT HIGHWAY + SAND DUNES (streamed terrain, lamps, signs, rest stop)
+  const dcamps = new DesertCamps(scene, city.groundH); // desert camps (G): Majlis tent + bonfire + BBQ, max 3, + the pre-built main camp oasis
+  const sandPlume = new SandFx(scene, 900); // billowy golden-orange sand plumes / rooster-tails off all four wheels
+  const sandGrain = new SandFx(scene, 520, true); // flying sand grains
+  setTimeout(() => { try { desertImage(); } catch { /* map image is built lazily anyway */ } }, 3000); // pre-warm the dune relief for the minimap / full map
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
   bridge.camps = camps.list;
+  bridge.desertCamps = dcamps.list;
   bridge.playing = false;
   bridge.paused = false;
 
@@ -379,7 +389,8 @@ function boot(host: HTMLElement): () => void {
     muted: false, best: +(localStorage.getItem('neonShutoBest') || 0), driftPts: 0, fov: 62, skid: 0, bumpCd: 0, sigT: 0, throttle: 0, gy: 0, pitch: 0, roll: 0, dirt: 0,
     onFoot: false, parking: false, parkT: 0, steerN: 0, rpm: 0.14,
     fuel: 100, fuelWarn: 0, // fuel tank 0..100 % (drains while driving; EDENFALL FUEL refills it) + low-fuel warning level already shown
-    hs: 0, vibT: 0, // high-speed vibration level (0 below 120 km/h, ramps smoothly to 1 at ~250 km/h) + vibration clock
+    hs: 0, vibT: 0, sand: 0, gx: 0, gz: 0, // sand: 0 on tarmac .. 1 on loose dune sand · (gx, gz) = ground gradient under the car
+     // high-speed vibration level (0 below 120 km/h, ramps smoothly to 1 at ~250 km/h) + vibration clock
   };
   // per-frame vibration channels (-1..1): body heave / pitch / roll and camera x / y / roll / pitch / yaw
   const VB = { y: 0, p: 0, r: 0, cx: 0, cy: 0, cr: 0, cp: 0, cw: 0 };
@@ -456,7 +467,19 @@ function boot(host: HTMLElement): () => void {
   const CAMP_NEAR = 8;
   function pressG() {
     if (refuel.on) return;
-    if (!S.onFoot) { toast('STEP OUT OF THE CAR (F) IN THE PINE FOREST, ON AN OFF-ROAD TRAIL OR UP THE MOUNTAIN · THEN PRESS [G] TO CAMP'); return; }
+    if (!S.onFoot) { toast('STEP OUT OF THE CAR (F) IN THE PINE FOREST, ON A TRAIL, UP THE MOUNTAIN OR ANYWHERE IN THE DESERT DUNES · THEN PRESS [G] TO CAMP'); return; }
+    if (inDesert(walker.x, walker.z)) { // GULF DESERT CAMP: Majlis tent + bonfire + carpets + BBQ
+      const nd = dcamps.nearest(walker.x, walker.z, CAMP_NEAR);
+      if (nd >= 0) { dcamps.remove(nd); sfx(audio, 'clink'); toast(`DESERT CAMP PACKED UP · ${dcamps.list.length} / ${MAX_DESERT_CAMPS} DESERT CAMPS`); return; }
+      if (dcamps.nearMain(walker.x, walker.z, 20)) { toast('MAIN DESERT CAMP OASIS · THE BONFIRE IS ALWAYS LIT · PITCH YOUR OWN CAMP ANYWHERE ELSE ON THE DUNES'); return; }
+      if (pavedDist(walker.x, walker.z) < 2.5) { toast('PITCH YOUR CAMP ON THE SAND · NOT ON THE TARMAC'); return; }
+      if (dcamps.list.length >= MAX_DESERT_CAMPS) { toast(`${MAX_DESERT_CAMPS} / ${MAX_DESERT_CAMPS} DESERT CAMPS · WALK TO A CAMP AND PRESS [G] TO PACK IT UP`); return; }
+      const yw = walker.fpv ? walker.camYaw : walker.yaw;
+      dcamps.spawn(walker.x - Math.sin(yw) * 3.0, walker.z - Math.cos(yw) * 3.0, yw);
+      sfx(audio, 'coin');
+      toast(`GULF DESERT CAMP PITCHED · MAJLIS TENT · BONFIRE LIT · ${dcamps.list.length} / ${MAX_DESERT_CAMPS} CAMPS`);
+      return;
+    }
     const near = camps.nearest(walker.x, walker.z, CAMP_NEAR);
     if (near >= 0) {
       camps.remove(near); sfx(audio, 'clink');
@@ -563,9 +586,17 @@ function boot(host: HTMLElement): () => void {
     if (time.t > 1) { time.t -= 1; moonDay++; }
   }
   const yellowBase = new THREE.Color(0xf5c518);
+  const HAZE = new THREE.Color(1.0, 0.8, 0.58), hazeTmp = new THREE.Color();
   let campClock = performance.now();
   function applyEnvironment() {
     sampleEnv(mod(time.t, 1));
+    // desert haze: the further east into the dunes, the warmer / dustier the horizon
+    const dzf = clamp((camera.position.x - 560) / 360, 0, 1);
+    if (dzf > 0) {
+      hazeTmp.copy(ENV.fog).multiply(HAZE); ENV.fog.lerp(hazeTmp, 0.75 * dzf);
+      hazeTmp.copy(ENV.hor).multiply(HAZE); ENV.hor.lerp(hazeTmp, 0.55 * dzf);
+      ENV.fogFar *= 1 - 0.14 * dzf;
+    }
     (scene.background as THREE.Color).copy(ENV.hor);
     scene.fog!.color.copy(ENV.fog);
     (scene.fog as THREE.Fog).far = ENV.fogFar;
@@ -618,6 +649,11 @@ function boot(host: HTMLElement): () => void {
       top: ENV.top, hor: ENV.hor, sunDir, sunCol: ENV.sun, sunGlow: ENV.sunGlow, sunVis: clamp((ENV.elev + 0.02) / 0.1, 0, 1), light: dayF * dayF * (3 - 2 * dayF),
     });
     camps.update(Math.min(0.1, Math.max(0, (nowMs - campClock) / 1000)), nowMs / 1000, ENV.lamp);
+    {
+      const dtc = Math.min(0.1, Math.max(0, (nowMs - campClock) / 1000));
+      desert.update({ lamp: ENV.lamp, t: nowMs / 1000, cx: camera.position.x, cz: camera.position.z, dt: dtc });
+      dcamps.update(dtc, nowMs / 1000, ENV.lamp, act.x, act.z);
+    }
     campClock = nowMs;
     cave.setEnv(ENV.lamp, ENV.neon);
     city.lampMat.emissiveIntensity = ENV.lamp * 4 + 0.1;
@@ -718,10 +754,17 @@ function boot(host: HTMLElement): () => void {
       const wy = waterSurfaceY(S.x, S.z);
       if (!Number.isNaN(wy) && wy - city.groundH(S.x, S.z) > 0.12) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (2.6 + Math.abs(vf) * 0.09) * dt);
     }
+    if (play && S.sand > 0.01) { // loose Gulf sand: rolling resistance + quadratic drag (caps the top speed on the dunes)
+      vf -= Math.sign(vf) * Math.min(Math.abs(vf), (1.1 + Math.abs(vf) * 0.02 + 0.0013 * vf * vf) * S.sand * dt);
+    }
     S.throttle = throttle;
     // recompose along old axes
     S.vx = fx * vf + rx2 * vl;
     S.vz = fz * vf + rz2 * vl;
+    if (play && S.sand > 0.01) { // DUNE BASHING: gravity pulls the car down the slope (climb the windward ramps with speed, slide down the slip-faces)
+      const gm = Math.hypot(S.gx, S.gz);
+      if (gm > 0.12) { const k = ((gm - 0.12) / gm) * 6.1 * S.sand * dt; S.vx -= S.gx * k; S.vz -= S.gz * k; }
+    }
 
     // speed-sensitive steering (bicycle model with a lateral-grip limit)
     const steerIn = play ? (right ? 1 : 0) - (left ? 1 : 0) : 0;
@@ -733,6 +776,7 @@ function boot(host: HTMLElement): () => void {
     const wMax = Math.min(2.4, (hb ? spec.yawRate * 1.62 : spec.yawRate) / Math.max(Math.abs(vf), 1));
     omega = clamp(omega, -wMax, wMax);
     if (hb && Math.abs(vf) > 5) omega *= 1.5;
+    if (S.sand > 0.05 && Math.abs(vf) > 6) omega *= 1 + 0.25 * S.sand; // the tail steps out easily on loose sand
     S.yaw -= omega * dt;
     S.yaw = wrapAngle(S.yaw);
 
@@ -741,7 +785,7 @@ function boot(host: HTMLElement): () => void {
     fx = -sy; fz = -cy; rx2 = cy; rz2 = -sy;
     vf = S.vx * fx + S.vz * fz;
     vl = S.vx * rx2 + S.vz * rz2;
-    const gripT = hb ? spec.slideGrip : spec.grip;
+    const gripT = (hb ? spec.slideGrip : spec.grip) * (1 - S.sand * (hb ? 0.3 : 0.58)); // sand: low lateral grip = long, controllable sideways drifts
     S.grip += (gripT - S.grip) * (1 - Math.exp(-dt * (hb ? 14 : 3.2)));
     const vlOld = vl;
     vl *= Math.exp(-S.grip * dt);
@@ -758,7 +802,7 @@ function boot(host: HTMLElement): () => void {
   // 4-wheel spring state (FL, FR, RL, RR): height, velocity, last ground height, smoothed ground velocity
   const WY = [0, 0, 0, 0], WV = [0, 0, 0, 0], WT = [0, 0, 0, 0], WTV = [0, 0, 0, 0];
   let wReady = false;
-  const SUS_K = 520, SUS_C = 2 * 0.82 * Math.sqrt(520);
+  const SUS_K = 520;
   function updatePlayer(dt: number) {
     const play = S.mode === 'play';
     let impact = 0;
@@ -770,6 +814,11 @@ function boot(host: HTMLElement): () => void {
       if (S.z < -(HALF - 70)) S.z += 2 * (HALF - 70);
       S.throttle = 0.3;
     } else {
+      if (!S.onFoot) {
+        S.sand = sandAmt(S.x, S.z);
+        if (S.sand > 0.01) { const e = 1.1; S.gx = (city.groundH(S.x + e, S.z) - city.groundH(S.x - e, S.z)) / (2 * e); S.gz = (city.groundH(S.x, S.z + e) - city.groundH(S.x, S.z - e)) / (2 * e); }
+        else { S.gx = 0; S.gz = 0; }
+      } else { S.sand = 0; S.gx = 0; S.gz = 0; }
       const n = clamp(Math.ceil((Math.max(S.speed, 1) * dt) / 0.9), 1, 6);
       for (let k = 0; k < n; k++) {
         physicsStep(dt / n, true);
@@ -792,7 +841,7 @@ function boot(host: HTMLElement): () => void {
       }
       S.dist += S.speed * dt;
       S.score += S.speed * dt * 0.1;
-      const sk = Math.abs(S.vl) > 3.2 && S.speed > 8 ? clamp((Math.abs(S.vl) - 3) / 8, 0, 1) : 0;
+      const sk = (Math.abs(S.vl) > 3.2 && S.speed > 8 ? clamp((Math.abs(S.vl) - 3) / 8, 0, 1) : 0) * (1 - 0.7 * S.sand);
       S.skid += (sk - S.skid) * (1 - Math.exp(-dt * 10));
     }
     // ---- high-speed suspension buzz: nothing under 120 km/h, smoothly building towards 240+ km/h
@@ -818,6 +867,7 @@ function boot(host: HTMLElement): () => void {
     const fyx = -Math.sin(S.yaw), fyz = -Math.cos(S.yaw), rtx = Math.cos(S.yaw), rtz = -Math.sin(S.yaw);
     const ah = spec.wheelBase / 2, tw = 0.82;
     S.dirt = S.mode === 'play' && !S.onFoot ? loose(S.x, S.z) : 0;
+    const kS = SUS_K - 200 * S.sand, cS = 2 * 0.82 * Math.sqrt(kS); // soft sand springs: smooth pitch + roll over the dunes
     for (let w = 0; w < 4; w++) {
       const fs = w < 2 ? 1 : -1, rs = w % 2 ? 1 : -1; // FL, FR, RL, RR
       const T = city.groundH(S.x + fyx * ah * fs + rtx * tw * rs, S.z + fyz * ah * fs + rtz * tw * rs);
@@ -827,7 +877,7 @@ function boot(host: HTMLElement): () => void {
       WT[w] = T;
       const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
       for (let k = 0; k < n; k++) {
-        WV[w] += (SUS_K * (T - WY[w]) + SUS_C * (WTV[w] - WV[w])) * h;
+        WV[w] += (kS * (T - WY[w]) + cS * (WTV[w] - WV[w])) * h;
         WY[w] += WV[w] * h;
       }
     }
@@ -889,8 +939,23 @@ function boot(host: HTMLElement): () => void {
       const lx = REAR_X[w], wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
       if (driving && !S.parking && S.speed > 2.2 && !wetW[w] && !onBridge(wx, wz) && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.8, city.groundH(wx, wz));
     }
+    // GULF SAND: golden-orange plumes + rooster-tail grains off all four wheels, scaled by wheel slip, throttle and speed
+    if (driving && !S.parking && S.sand > 0.05) {
+      const fx = -sn, fz = -cs, rx = cs, rz = -sn;
+      const slipA = clamp(Math.abs(S.vl) / 9, 0, 1), spin = S.throttle > 0.5 ? clamp(1 - S.speed / 26, 0, 1) : 0, move = clamp(S.speed / 34, 0, 1);
+      const sNow = clamp(0.17 * move + 0.85 * slipA + 0.8 * spin + (handbrake ? 0.35 : 0), 0, 1) * S.sand;
+      if (sNow > 0.03) {
+        for (let w = 0; w < 4; w++) {
+          const lx = w % 2 ? 0.95 : -0.95, lz = w < 2 ? -1.4 : 1.4;
+          const wx = S.x + lx * cs + lz * sn, wz = S.z - lx * sn + lz * cs, gy = city.groundH(wx, wz);
+          sandPlume.emit(w, dt, wx, wz, gy, S.vx, S.vz, fx, fz, rx, rz, S.vl, sNow, w >= 2);
+          sandGrain.emit(w, dt, wx, wz, gy, S.vx, S.vz, fx, fz, rx, rz, S.vl, sNow, w >= 2);
+        }
+      }
+    }
     const dayL = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
-    smoke.setLight(dayL); dust.setLight(dayL); spray.setLight(dayL);
+    smoke.setLight(dayL); dust.setLight(dayL); spray.setLight(dayL); sandPlume.setLight(dayL); sandGrain.setLight(dayL);
+    sandPlume.update(dt); sandGrain.update(dt);
     skids.update(dt);
     smoke.update(dt);
     dust.update(dt);
@@ -1006,6 +1071,7 @@ function boot(host: HTMLElement): () => void {
       camera.position.set(
         px + rand(-sh, sh) + cs * hk * 0.030 * VB.cx, oy + S.gy + rand(-sh, sh) * 0.6 + hk * 0.040 * VB.cy, pz + rand(-sh, sh) - sn * hk * 0.030 * VB.cx,
       );
+      if (!hood && px > 500) { const gh = city.groundH(px, pz); if (camera.position.y < gh + 1.3) camera.position.y = gh + 1.3; } // chase camera stays above the dune behind the car
       const dist = -l.z;
       camera.lookAt(S.x - sn * dist, l.y + (oy - o.y) + S.gy, S.z - cs * dist);
       if (hk > 0) { camera.rotateZ(hk * 0.0065 * VB.cr); camera.rotateX(hk * 0.0050 * VB.cp); camera.rotateY(hk * 0.0040 * VB.cw); }
@@ -1174,6 +1240,11 @@ function boot(host: HTMLElement): () => void {
     mm.translate(-act.x, -act.z);
     mm.imageSmoothingQuality = 'high';
     mm.drawImage(mmBase, MM_X0, MM_ZN, mmW / MM_SC, mmH / MM_SC);
+    if (act.x > 120) { // GULF DESERT: shaded dune relief + the 4-lane highway, rest stop and oasis valley
+      const di = desertImage();
+      mm.drawImage(di.canvas, di.x, di.z, di.w, di.h);
+      drawDesertVector(mm, 1 / s);
+    }
     mm.restore();
 
     // traffic dots (screen-space)
@@ -1244,6 +1315,11 @@ function boot(host: HTMLElement): () => void {
     pinAt(NATURE_MAP.pins.bridge.x, NATURE_MAP.pins.bridge.z, 'SUSPENSION BRIDGE', '#fbbf24', 'rgba(30,22,6,.92)', BRIDGE_COL, (x, y, sz) => drawBridgeGlyph(mm, x, y, sz));
     pinAt(NATURE_MAP.pins.forest.x, NATURE_MAP.pins.forest.z, 'PINE FOREST HWY', '#10b981', 'rgba(4,26,16,.92)', FOREST_COL, (x, y, sz) => drawPineGlyph(mm, x, y, sz));
     pinAt(OFFROAD_MAP.pin.x, OFFROAD_MAP.pin.z, 'MOUNTAIN ROAD', '#f59e0b', 'rgba(32,20,6,.92)', MOUNTAIN_COL, (x, y, sz) => drawMountainGlyph(mm, x, y, sz));
+    // GULF DESERT: highway, dunes, rest stop and the main camp oasis
+    pinAt(DESERT_MAP.pin.x, DESERT_MAP.pin.z, 'DESERT HIGHWAY', '#fbbf24', 'rgba(40,24,6,.92)', DESERT_COL, (x, y, sz) => drawHighwayGlyph(mm, x, y, sz), true);
+    pinAt(DESERT_MAP.rest.x, DESERT_MAP.rest.z, 'DESERT STOP', '#10b981', 'rgba(4,28,20,.92)', '#a7f3d0', (x, y, sz) => drawPumpGlyph(mm, x, y, sz));
+    pinAt(DESERT_MAP.camp.x, DESERT_MAP.camp.z, 'DESERT CAMP', CAMP_COL, 'rgba(40,18,4,.92)', '#fed7aa', (x, y, sz) => drawMajlisGlyph(mm, x, y, sz));
+    for (const dn of DESERT_MAP.dunes) pinAt(dn.x, dn.z, 'SAND DUNES', '#f59e0b', 'rgba(40,24,6,.92)', DUNE_COL, (x, y, sz) => drawDuneGlyph(mm, x, y, sz), true);
     // APEX MOTORS dealership
     pinAt(city.minimap.dealer.pin.x, city.minimap.dealer.zF + 8, 'APEX MOTORS', '#ff7a1a', 'rgba(24,10,4,.92)', '#ffc08a', (x, y, sz) => drawCarGlyph(mm, x, y, sz));
     // BONNIE'S PUH beach crystal cave, exact mouth coordinates (x -480, z 462)
@@ -1265,6 +1341,15 @@ function boot(host: HTMLElement): () => void {
       if (d > lim) { sx *= lim / d; sy2 *= lim / d; }
       mm.save();
       mm.shadowColor = '#fb923c'; mm.shadowBlur = 9 * DPR;
+      drawCampGlyph(mm, Rpx + sx, Rpx + sy2, 6.4 * DPR);
+      mm.restore();
+    }
+    for (const cp of dcamps.list) { // your desert camps (Majlis tent + bonfire)
+      const dx = cp.x - act.x, dz = cp.z - act.z;
+      let sx = s * (dx * cy - dz * sy), sy2 = s * (dx * sy + dz * cy);
+      const d = Math.hypot(sx, sy2), lim = Rpx - 10 * DPR;
+      if (d > lim) { sx *= lim / d; sy2 *= lim / d; }
+      mm.save(); mm.shadowColor = '#fb923c'; mm.shadowBlur = 9 * DPR;
       drawCampGlyph(mm, Rpx + sx, Rpx + sy2, 6.4 * DPR);
       mm.restore();
     }
@@ -1319,6 +1404,8 @@ function boot(host: HTMLElement): () => void {
     mm.restore();
   }
 
+  const desertWhere = (x: number, z: number) =>
+    inRestStop(x, z) ? 'DESERT STOP' : Math.hypot(x - CAMP.x, z - CAMP.z) < 75 ? 'DESERT CAMP OASIS' : pavedDist(x, z) < 1 ? 'DESERT HIGHWAY' : x < DX0 + 60 ? 'DESERT GATE' : 'GULF SAND DUNES';
   let hudT = 0;
   let gaugeShown = true, locText = '—', promptOn = false, fuelShown = false, refShown = false;
   const promptEl = $('enterPrompt');
@@ -1376,7 +1463,7 @@ function boot(host: HTMLElement): () => void {
     const compass = ['N', 'W', 'S', 'E'][Math.round(mod(act.yaw, Math.PI * 2) / (Math.PI / 2)) % 4];
     const onPier = act.x < PIER.ramp0 && Math.abs(act.z) < PIER.headHw && (Math.abs(act.z) < PIER.hw || act.x < PIER.end);
     const cz = cave.zone(act.x, act.z);
-    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : inGasStation(act.x, act.z) ? GAS.name : inVillaDistrict(act.x, act.z) ? VD.name : act.x < BR.end - 1 ? 'PINE FOREST HIGHWAY' : (act.x < -419 && act.x > BR.end && Math.abs(act.z - CONN_Z) < 16) ? (act.x > -600 ? 'CONNECTOR HIGHWAY' : 'SUSPENSION BRIDGE') : (Math.abs(act.x) < 16 && act.z < -RING_IN && act.z > -RING_OUT) ? 'VILLA PARKWAY' : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
+    const where = cz === 'cave' ? "BONNIE'S PUH · UNDERGROUND" : cz === 'entrance' ? "BONNIE'S PUH" : inMall(act.x, act.z) ? MALL.name : inDealer(act.x, act.z) ? DEALER.name : inGasStation(act.x, act.z) ? GAS.name : inVillaDistrict(act.x, act.z) ? VD.name : act.x > 415 && (act.x > 524 || Math.abs(act.z) < 14) ? desertWhere(act.x, act.z) : act.x < BR.end - 1 ? 'PINE FOREST HIGHWAY' : (act.x < -419 && act.x > BR.end && Math.abs(act.z - CONN_Z) < 16) ? (act.x > -600 ? 'CONNECTOR HIGHWAY' : 'SUSPENSION BRIDGE') : (Math.abs(act.x) < 16 && act.z < -RING_IN && act.z > -RING_OUT) ? 'VILLA PARKWAY' : act.x < -BEACH_X0 ? (onPier ? 'SUNSET PIER' : act.x < SHORE_X ? 'OCEAN' : 'WEST BEACH') : dx < 15 && dz < 15 ? 'JUNCTION' : dx < dz ? `AVE ${COLS[ci]}` : `${rj + 1}${['ST', 'ND', 'RD'][rj] || 'TH'} ST`;
     locText = `${where} · ${compass}`;
     H.loc.textContent = locText;
     return { gear: Math.max(gear, 0), kmh };
@@ -1518,7 +1605,10 @@ function boot(host: HTMLElement): () => void {
   function updateActPrompt() {
     villaZone = S.mode === 'play' ? city.villas.zoneAt(act.x, act.z, S.onFoot) : null;
     gasBay = S.mode === 'play' && !S.onFoot ? city.gas.bayAt(S.x, S.z) : -1;
-    const nearGas = S.mode === 'play' && !S.onFoot && inGasStation(S.x, S.z);
+    const dBay = S.mode === 'play' && !S.onFoot ? desert.fuelBayAt(S.x, S.z) : -1;
+    if (gasBay < 0 && dBay >= 0) gasBay = 100 + dBay; // the DESERT STOP pumps work exactly like EDENFALL FUEL
+    const atStop = S.mode === 'play' && !S.onFoot && inRestStop(S.x, S.z), fuelName = atStop ? 'DESERT STOP' : GAS.name;
+    const nearGas = S.mode === 'play' && !S.onFoot && (inGasStation(S.x, S.z) || atStop);
     let key = '', html = '', edge = 'rgba(45,212,191,.6)', glow = 'rgba(45,212,191,.35)';
     const E = '<b style="color:#fbbf24">[E]</b>';
     if (villaZone) {
@@ -1533,14 +1623,21 @@ function boot(host: HTMLElement): () => void {
     } else if (gasBay >= 0) {
       const full = S.fuel >= 99.5, still = S.speed < 1.2;
       key = full ? 'gfull' : still ? 'gok' : 'gmove';
-      html = full ? 'EDENFALL FUEL · <b style="color:#6ee7b7">TANK FULL</b>'
+      html = full ? fuelName + ' · <b style="color:#6ee7b7">TANK FULL</b>'
         : still ? `Press ${E} · Refuel · <b style="color:#ff7ac8">20 CC</b> — FULL TANK`
-        : 'EDENFALL FUEL · <b style="color:#fcd34d">STOP</b> IN THE BAY TO REFUEL';
+        : fuelName + ' · <b style="color:#fcd34d">STOP</b> IN THE BAY TO REFUEL';
       edge = 'rgba(52,211,153,.7)'; glow = 'rgba(16,185,129,.38)';
     } else if (nearGas) {
       key = 'gnear';
-      html = 'EDENFALL FUEL · pull into a <b style="color:#6ee7b7">PUMP BAY</b> · 20 CC — FULL TANK';
+      html = fuelName + ' · pull into a <b style="color:#6ee7b7">PUMP BAY</b> · 20 CC — FULL TANK';
       edge = 'rgba(52,211,153,.5)'; glow = 'rgba(16,185,129,.25)';
+    } else if (S.mode === 'play' && S.onFoot && inDesert(walker.x, walker.z)) {
+      const G = '<b style="color:#fb923c">[G]</b>', nd = dcamps.nearest(walker.x, walker.z, CAMP_NEAR);
+      if (nd >= 0) { key = 'dpk' + dcamps.list.length; html = `Press ${G} to Pack Up Desert Camp · <b style="color:#fcd34d">${dcamps.list.length}/${MAX_DESERT_CAMPS}</b>`; }
+      else if (dcamps.nearMain(walker.x, walker.z, 20)) { key = 'dmain'; html = 'DESERT CAMP OASIS · <b style="color:#fcd34d">warm up by the bonfire</b>'; }
+      else if (dcamps.list.length >= MAX_DESERT_CAMPS) { key = 'dfull'; html = `${MAX_DESERT_CAMPS}/${MAX_DESERT_CAMPS} desert camps · walk to a camp &amp; press ${G} to pack it up`; }
+      else { key = 'dcmp'; html = `Press ${G} to Set Up Gulf Desert Camp`; }
+      edge = 'rgba(251,146,60,.7)'; glow = 'rgba(249,115,22,.38)';
     } else if (S.mode === 'play' && S.onFoot && inWild(walker.x, walker.z)) {
       const G = '<b style="color:#fb923c">[G]</b>', near = camps.nearest(walker.x, walker.z, CAMP_NEAR);
       if (near >= 0) { key = 'cpk' + camps.list.length; html = `Press ${G} to Pack Up Camp · <b style="color:#fcd34d">${camps.list.length}/${MAX_CAMPS}</b>`; }
@@ -1634,6 +1731,7 @@ function boot(host: HTMLElement): () => void {
     cancelAnimationFrame(raf);
     cleanups.forEach((f) => f());
     skids.dispose(); smoke.dispose(); dust.dispose(); spray.dispose(); camps.clear();
+    sandPlume.dispose(); sandGrain.dispose(); dcamps.dispose(); desert.terrain.dispose();
     musicPlayer.detach();
     audio?.ctx.close().catch(() => null);
     composer.dispose();
