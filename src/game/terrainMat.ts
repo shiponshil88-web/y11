@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hash2 } from './noise';
+import { makeGroundTextures } from './groundTex';
 
 /**
  * Procedural PBR terrain material.
@@ -80,10 +81,12 @@ function genTextures() {
 }
 
 /** the forest / mountain terrain material (needs `position`, `normal`, `uv`, `color` and a float `aRock` attribute) */
-export function makeTerrainMaterial(soilMap: THREE.Texture): THREE.MeshStandardMaterial {
+export function makeTerrainMaterial(): THREE.MeshStandardMaterial {
   const tx = genTextures();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: soilMap, roughness: 1, metalness: 0 });
-  mat.customProgramCacheKey = () => 'terrain-triplanar-pbr';
+  // forest floor: procedural canvas PBR set (mossy soil + pine needles + gravel grit + rock crevices): map / normalMap / roughnessMap
+  const gt = makeGroundTextures();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gt.albedo, normalMap: gt.normal, roughnessMap: gt.rough, roughness: 1, metalness: 0 });
+  mat.customProgramCacheKey = () => 'terrain-triplanar-pbr-v2';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.tpRockTex = { value: tx.albedo };
     sh.uniforms.tpNormTex = { value: tx.normal };
@@ -100,7 +103,9 @@ export function makeTerrainMaterial(soilMap: THREE.Texture): THREE.MeshStandardM
         vec3 tpBW = pow(abs(tpWN), vec3(5.0));
         tpBW /= (tpBW.x + tpBW.y + tpBW.z + 1e-5);
         float tpRockW = clamp(max(vRock, smoothstep(0.30, 0.52, 1.0 - tpWN.y)), 0.0, 1.0);
-        vec3 tpSoil = texture2D(map, vMapUv).rgb;
+        // two scales of the procedural forest-floor albedo (6 m tiles x 1.6 m tiles) break up repetition
+        vec2 tpGp = vTpPos.xz;
+        vec3 tpSoil = texture2D(map, tpGp * 0.085).rgb * (0.5 + 1.1 * texture2D(map, tpGp * 0.61 + 0.37).rgb);
         vec3 tpRock = texture2D(tpRockTex, vTpPos.zy * 0.085).rgb * tpBW.x
                     + texture2D(tpRockTex, vTpPos.xz * 0.085).rgb * tpBW.y
                     + texture2D(tpRockTex, vTpPos.xy * 0.085).rgb * tpBW.z;
@@ -111,15 +116,18 @@ export function makeTerrainMaterial(soilMap: THREE.Texture): THREE.MeshStandardM
         float tpRoughRock = texture2D(tpRoughTex, vTpPos.zy * 0.085).r * tpBW.x
                           + texture2D(tpRoughTex, vTpPos.xz * 0.085).r * tpBW.y
                           + texture2D(tpRoughTex, vTpPos.xy * 0.085).r * tpBW.z;
-        roughnessFactor *= mix(texture2D(tpRoughTex, vTpPos.xz * 0.35).g, tpRoughRock, tpRockW);
+        float tpSoilR = texture2D(roughnessMap, vTpPos.xz * 0.085).g * (0.55 + 0.6 * texture2D(roughnessMap, vTpPos.xz * 0.61 + 0.37).g);
+        roughnessFactor *= mix(clamp(tpSoilR, 0.35, 1.0), tpRoughRock, tpRockW);
       `)
       .replace('#include <normal_fragment_maps>', `
         {
-          vec3 tsn = texture2D(tpNormTex, vTpPos.xz * 0.42).xyz * 2.0 - 1.0;
+          vec3 gn1 = texture2D(normalMap, vTpPos.xz * 0.085).xyz * 2.0 - 1.0;
+          vec3 gn2 = texture2D(normalMap, vTpPos.xz * 0.61 + 0.37).xyz * 2.0 - 1.0;
+          vec3 gn3 = texture2D(normalMap, vTpPos.xz * 2.3 + 0.11).xyz * 2.0 - 1.0;
+          vec3 tsn = vec3(gn1.xy * 0.5 + gn2.xy * 0.85 + gn3.xy * 0.3, gn1.z * gn2.z);
           vec3 tnx = texture2D(tpNormTex, vTpPos.zy * 0.085).xyz * 2.0 - 1.0;
           vec3 tny = texture2D(tpNormTex, vTpPos.xz * 0.085).xyz * 2.0 - 1.0;
           vec3 tnz = texture2D(tpNormTex, vTpPos.xy * 0.085).xyz * 2.0 - 1.0;
-          tsn.xy *= 0.5;
           vec3 sY = vec3(tsn.xy + tpWN.xz, abs(tsn.z) * tpWN.y);
           tnx = vec3(tnx.xy + tpWN.zy, abs(tnx.z) * tpWN.x);
           tny = vec3(tny.xy + tpWN.xz, abs(tny.z) * tpWN.y);

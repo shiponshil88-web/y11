@@ -4,35 +4,26 @@ import { HW, BR, samples, BULB, ISLAND, terrainH, naturalH, queryRoute, farDist 
 import { vnoise, fbm } from './noise';
 import { makeTerrainMaterial } from './terrainMat';
 import { TreeSystem, updateTrees, type TreeSpot, type Species } from './trees';
-import { sweep, ribbon, mergePlain, asphaltCanvasTex, type PathPt, type Prof } from './sweep';
+import { ribbon, mergePlain, asphaltCanvasTex, type PathPt } from './sweep';
 import { makeCanvas, mulberry32 } from './math';
-import { GAPS, GAP_HALF, mtnRise, mtnWeight, dirtDist, treeBlocked, mtnRoadDist as mtnRoadDist2 } from './offroad';
+import { mtnRise, mtnWeight, dirtDist, treeBlocked, mtnRoadDist as mtnRoadDist2 } from './offroad';
 import { buildOffroad } from './offroadBuild';
+import { riverQuery, riverBlocked } from './rivers';
+import { buildRivers, type RiverEnv } from './riverBuild';
+import { buildGrass } from './grass';
+import { ColliderField } from './colliders';
 
 const ss = (a: number, b: number, v: number) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export interface Forest {
-  update: (lamp: number, t?: number) => void;
+  update: (lamp: number, t?: number, env?: RiverEnv) => void;
   treeCount: number;
+  /** the only solid things in the open-world forest: trunks, big boulders / spires, big river stones, bridge railings */
+  colliders: ColliderField;
 }
 
 /* ------------------------------------------------------------------ textures */
-function grassTex() {
-  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d')!, r = mulberry32(4242);
-  g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, S, S);
-  for (let k = 0; k < 5200; k++) {
-    const v = 150 + Math.floor(r() * 105);
-    g.fillStyle = `rgba(${v},${v},${v},${0.25 + r() * 0.4})`;
-    g.fillRect(r() * S, r() * S, 1 + r() * 2.2, 1 + r() * 4);
-  }
-  for (let k = 0; k < 140; k++) { g.fillStyle = `rgba(90,90,90,${0.08 + r() * 0.12})`; g.beginPath(); g.arc(r() * S, r() * S, 2 + r() * 7, 0, 6.3); g.fill(); }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
 function chevronTex(dir: 1 | -1) {
   const W = 256, H = 320, c = makeCanvas(W, H), g = c.getContext('2d')!;
   g.fillStyle = '#f8f8f4'; g.fillRect(0, 0, W, H);
@@ -81,6 +72,7 @@ export function buildForest(root: THREE.Group): Forest {
     const pos = new Float32Array(NN * 3), col = new Float32Array(NN * 3), uv = new Float32Array(NN * 2), nrm = new Float32Array(NN * 3), rockA = new Float32Array(NN);
     const forestFloor = new THREE.Color('#41502a'), litter = new THREE.Color('#5a4a2c'), moss = new THREE.Color('#2f5f24'), soilDamp = new THREE.Color('#2b2519'), alpine = new THREE.Color('#5d6b3d');
     const graniteA = new THREE.Color('#7b746d'), graniteB = new THREE.Color('#8f806d'), graniteD = new THREE.Color('#4f4c4a'), scree = new THREE.Color('#a69d8d');
+    const mossBank = new THREE.Color('#27561f'), riverBed = new THREE.Color('#5b5646');
     const sand = new THREE.Color('#cdbd96'), mud = new THREE.Color('#3b3427'), dirtCol = new THREE.Color('#6a4d33'), verge = new THREE.Color('#5c5a44');
     const rockC = new THREE.Color(), c = new THREE.Color();
     for (let j = 0; j < nz; j++)
@@ -118,6 +110,17 @@ export function buildForest(root: THREE.Group): Forest {
         const td = dirtDist(x, z);
         if (td < 12) { const w = 0.85 * (1 - ss(3.2, 8.5, td)); c.lerp(dirtCol, w); soilKeep *= 1 - w; }
         if (mtnWeight(x, z) > 0) { const rd = mtnRoadDist2(x, z); if (rd < 10) { const w = 0.5 * (1 - ss(5, 10, rd)); c.lerp(verge, w); soilKeep *= 1 - w; } }
+        // river streams: wet pebble bed, mossy dark banks
+        const rq = riverQuery(x, z);
+        if (rq && rq.d < rq.hw + 9) {
+          const e = rq.d - rq.hw;
+          const bank = 1 - ss(0.5, 9, e);
+          c.lerp(mossBank, 0.82 * bank * (0.7 + 0.3 * n2));
+          c.lerp(soilDamp, 0.35 * (1 - ss(0, 3, e)));
+          const bed = 1 - ss(-1.0, 0.9, e);
+          c.lerp(riverBed, bed * (0.75 + 0.25 * n2));
+          rockW = Math.max(rockW, 0.55 * bed); // the bed uses the rocky triplanar layer: pebbly relief under the water
+        }
         c.multiplyScalar(ao);
         pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
         col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
@@ -141,7 +144,7 @@ export function buildForest(root: THREE.Group): Forest {
     geo.setAttribute('aRock', new THREE.BufferAttribute(rockA, 1));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, makeTerrainMaterial(grassTex()));
+    const mesh = new THREE.Mesh(geo, makeTerrainMaterial());
     mesh.receiveShadow = true;
     grp.add(mesh);
   }
@@ -175,52 +178,7 @@ export function buildForest(root: THREE.Group): Forest {
     grp.add(a, b);
   }
 
-  /* ============================ steel W-beam guardrails (both sides + around the turnaround) */
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xc3cad1, roughness: 0.42, metalness: 0.35, side: THREE.DoubleSide });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x8b6a45, roughness: 0.9 });
-  {
-    const front: Prof = [[0, 0.8], [0, 0.76], [-0.07, 0.72], [-0.07, 0.68], [0, 0.64], [0, 0.6], [-0.07, 0.56], [-0.07, 0.52], [0, 0.48], [0, 0.45]];
-    const WB: Prof = [...front, ...front.map(([l, y]) => [l + 0.014, y] as [number, number]).reverse()];
-    const rails: THREE.BufferGeometry[] = [];
-    const posts: { x: number; y: number; z: number }[] = [];
-    // the highway rails are cut open at the 6 trailhead gaps (12 m openings, marked by wooden posts + signs)
-    const inGap = (i: number, side: number) => GAPS.some((g) => g.side === side && Math.abs(i - g.jc) < GAP_HALF);
-    for (const side of [1, -1]) {
-      const cuts = GAPS.filter((g) => g.side === side).map((g) => g.jc).sort((a, b) => a - b);
-      let from = i0;
-      for (const jc of cuts) { rails.push(sweep(rp, (i) => WB.map(([l, y]) => [side * (samples[i].hw + l), y] as [number, number]), from, jc - GAP_HALF)); from = jc + GAP_HALF; }
-      rails.push(sweep(rp, (i) => WB.map(([l, y]) => [side * (samples[i].hw + l), y] as [number, number]), from, last));
-    }
-    for (let i = i0; i <= last; i += 1) for (const side of [1, -1]) {
-      if (inGap(i, side)) continue;
-      const p = samples[i], off = p.hw + 0.18;
-      posts.push({ x: p.x + p.nx * side * off, y: p.y, z: p.z + p.nz * side * off });
-    }
-    // ring around the turnaround, leaving two mouths open: where the highway arrives and the north gate of the MOUNTAIN SWITCHBACK road
-    const mouth = Math.atan2(END_DIR().z, END_DIR().x) + Math.PI; // direction from the bulb centre back to the road
-    const gap = 0.5, RG = BULB.r - 0.25, TWO = Math.PI * 2;
-    const total = TWO - 2 * gap, gN = 0.47;
-    const thN = ((((mouth - gap) + Math.PI / 2) % TWO) + TWO) % TWO; // sweep position of the due-north point (the mountain road leaves here)
-    for (const [t0, t1] of [[0, thN - gN], [thN + gN, total]]) {
-      const ring: PathPt[] = [];
-      const steps = Math.max(6, Math.round(((t1 - t0) / total) * 44));
-      for (let k = 0; k <= steps; k++) { // decreasing angle keeps the outward normal on the "left" (positive lateral)
-        const aa = mouth - gap - (t0 + (k / steps) * (t1 - t0)) + TWO;
-        ring.push({ x: BULB.x + Math.cos(aa) * RG, y: BULB.y, z: BULB.z + Math.sin(aa) * RG, nx: Math.cos(aa), nz: Math.sin(aa) });
-      }
-      rails.push(sweep(ring, () => WB));
-      ring.forEach((p, k) => { if (k % 2 === 0) posts.push({ x: p.x + p.nx * 0.18, y: p.y, z: p.z + p.nz * 0.18 }); });
-    }
-    const rg = mergePlain(rails);
-    if (rg) { const m = new THREE.Mesh(rg, railMat); m.castShadow = true; m.frustumCulled = false; grp.add(m); }
-    const post = new THREE.BoxGeometry(0.15, 1.5, 0.15);
-    post.translate(0, 0.25, 0);
-    const pm = new THREE.InstancedMesh(post, postMat, posts.length);
-    const mt = new THREE.Matrix4();
-    posts.forEach((p, k) => pm.setMatrixAt(k, mt.makeTranslation(p.x, p.y, p.z)));
-    pm.frustumCulled = false;
-    grp.add(pm);
-  }
+  /* (TRUE FREE ROAM: the highway has no guardrails / barriers - the forest floor on either side is open to drive across) */
 
   /* ============================ red-and-white chevron curve signs (outside edge of every bend) */
   const chevMats = { L: new THREE.MeshStandardMaterial({ map: chevronTex(-1), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.1 }), R: new THREE.MeshStandardMaterial({ map: chevronTex(1), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.1 }) };
@@ -288,13 +246,29 @@ export function buildForest(root: THREE.Group): Forest {
   /* ============================ dirt trails, trailheads, mountain + switchbacks, boulders and spires */
   const offroad = buildOffroad(grp);
 
+  /* ============================ mountain rivers + timber bridges, instanced grass / fern / shrub tufts */
+  const rivers = buildRivers(grp);
+  const grass = buildGrass(grp);
+
+  /* ============================ collision: ONLY solid trunks, big boulders / spires, big river stones and bridge railings */
+  const colliders = new ColliderField();
+  for (const t of spots) {
+    const r = t.species === 'pine' ? 0.4 * t.s + 0.06 : t.species === 'broadleaf' ? 0.46 * t.s + 0.06 : 0.3 * t.s + 0.1;
+    colliders.add({ x0: t.x, z0: t.z, x1: t.x, z1: t.z, r });
+  }
+  for (const c of offroad.colliders) colliders.add(c);
+  for (const c of rivers.colliders) colliders.add(c);
+
   return {
     treeCount: spots.length,
-    update(lamp: number, t = 0) {
+    colliders,
+    update(lamp: number, t = 0, env?: RiverEnv) {
       updateTrees(t);
       const e = 0.1 + lamp * 0.55; // retro-reflective sheeting catches the glow of the headlights / moon
       chevMats.L.emissiveIntensity = e; chevMats.R.emissiveIntensity = e;
       offroad.update(lamp);
+      rivers.update(t, env, lamp);
+      grass.update(t);
     },
   };
 }
@@ -332,6 +306,7 @@ export function placeTrees(rng: () => number): TreeSpot[] {
       if (dd < 1.6 + canopy + 2.0) continue; // keep every branch clear of the guardrail / asphalt
       if (rise > 34 || (rise > 8 && r1 > p * (1 - ss(8, 34, rise)))) continue; // above the tree line the massif is bare rock
       if (treeBlocked(tx, tz, canopy)) continue; // dirt trails: 5 m clear of the centre-line · mountain road + turnouts
+      if (riverBlocked(tx, tz, canopy)) continue; // no pines standing in the stream / on the bridge decks
       spots.push({ x: tx, y: gy - 0.2, z: tz, s, w: 0.85 + 0.3 * r3, yaw: r4 * Math.PI * 2, tint: r5, species });
     }
   // coastal mangrove belt: dense stands on the shoreline mud (any distance from the road, but only where it can be seen)
@@ -348,13 +323,8 @@ export function placeTrees(rng: () => number): TreeSpot[] {
       if (dd > 520) continue;
       const s = 0.7 + 0.55 * r2 * r2, canopy = 3.6 * s;
       if (dd < 1.6 + canopy + 2.0) continue;
-      if (treeBlocked(tx, tz, canopy)) continue;
+      if (treeBlocked(tx, tz, canopy) || riverBlocked(tx, tz, canopy)) continue;
       spots.push({ x: tx, y: terrainH(tx, tz) + 0.05, z: tz, s, w: 0.85 + 0.3 * r3, yaw: r4 * Math.PI * 2, tint: r5, species: 'mangrove' });
     }
   return spots;
-}
-
-function END_DIR() {
-  const p = samples[samples.length - 1];
-  return { x: p.tx, z: p.tz };
 }

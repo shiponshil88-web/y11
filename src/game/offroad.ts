@@ -25,7 +25,7 @@ export const MT_HW = 5.0; // mountain road half-width (paved 4.4 + gravel verge)
 export const MT_FREE = 5.1;
 
 /* ------------------------------------------------------------------ path helpers */
-type V2 = [number, number];
+export type V2 = [number, number];
 function centripetal(p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 {
   const dd = (a: V2, b: V2) => Math.max(Math.pow(Math.hypot(a[0] - b[0], a[1] - b[1]), 0.5), 1e-3);
   const t0 = 0, t1 = t0 + dd(p0, p1), t2 = t1 + dd(p1, p2), t3 = t2 + dd(p2, p3);
@@ -36,7 +36,7 @@ function centripetal(p0: V2, p1: V2, p2: V2, p3: V2, t: number): V2 {
   return mix(B1, B2, t1, t2);
 }
 /** smooth Catmull-Rom curve through the control points, dense (one point per ~0.5 m) */
-function spline(ctrl: V2[]): V2[] {
+export function spline(ctrl: V2[]): V2[] {
   const out: V2[] = [];
   for (let i = 0; i < ctrl.length - 1; i++) {
     const p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
@@ -68,7 +68,7 @@ function fillets(corners: V2[], radii: number[]): V2[] {
   out.push(corners[corners.length - 1]);
   return out;
 }
-function resample(poly: V2[], step: number): V2[] {
+export function resample(poly: V2[], step: number): V2[] {
   const out: V2[] = [poly[0]];
   let carry = 0;
   for (let i = 0; i < poly.length - 1; i++) {
@@ -388,7 +388,7 @@ export function loose(x: number, z: number): number {
   if (mtnRoadDist(x, z) <= MT_HW - 0.6) return 0;
   for (const p of PADS) if (p.paved && Math.hypot(x - p.x, z - p.z) <= p.r) return 0;
   if (q && q.d < q.hw + 3) return 1;
-  return offSd(x, z) < 0.5 ? 1 : 0;
+  return 1; // free roam: the whole forest floor / meadow / mountain slope is loose ground
 }
 /** should a pine stand here? false near the trails (5 m clear of the centre-line), the mountain road and the turnouts */
 export function treeBlocked(x: number, z: number, canopy: number): boolean {

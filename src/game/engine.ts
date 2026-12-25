@@ -13,6 +13,7 @@ import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './dealerMapDraw'
 import { NATURE_MAP, BR, CONN_Z } from './route';
 import { OFFROAD_MAP } from './offroad';
 import { loose, inWild } from './offroad';
+import { waterSurfaceY, onBridge } from './rivers';
 import { Camps, MAX_CAMPS } from './camps';
 import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL } from './natureMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawPumpGlyph, drawHouseGlyph, drawVillaDot } from './villaMapDraw';
@@ -205,6 +206,7 @@ function boot(host: HTMLElement): () => void {
   const skids = new SkidMarks(scene, 300);
   const smoke = new TireSmoke(scene, 220);
   const dust = new TireSmoke(scene, 320, true); // soft brown dust behind the tyres on dirt trails / forest floor
+  const spray = new TireSmoke(scene, 260, false, true); // white water spray kicked up when the wheels plough through a river crossing
   const camps = new Camps(scene, city.groundH); // player campsites (G): tent + fire ring + BBQ, max 3
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
@@ -520,7 +522,9 @@ function boot(host: HTMLElement): () => void {
     city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
     city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
     treeView.x = camera.position.x; treeView.z = camera.position.z;
-    city.nature.update(ENV.lamp, nowMs / 1000);
+    city.nature.update(ENV.lamp, nowMs / 1000, {
+      top: ENV.top, hor: ENV.hor, sunDir, sunCol: ENV.sun, sunGlow: ENV.sunGlow, sunVis: clamp((ENV.elev + 0.02) / 0.1, 0, 1), light: dayF * dayF * (3 - 2 * dayF),
+    });
     camps.update(Math.min(0.1, Math.max(0, (nowMs - campClock) / 1000)), nowMs / 1000, ENV.lamp);
     campClock = nowMs;
     cave.setEnv(ENV.lamp, ENV.neon);
@@ -618,6 +622,10 @@ function boot(host: HTMLElement): () => void {
       vf = clamp(vf, -spec.revMax, spec.maxSpeed);
     }
     if (play && S.dirt) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (1.6 + Math.abs(vf) * 0.035) * dt); // loose dirt: extra rolling resistance
+    if (play && !S.onFoot && S.x < -1300) { // wading through a river: the water drags at the wheels (not on the timber bridges)
+      const wy = waterSurfaceY(S.x, S.z);
+      if (!Number.isNaN(wy) && wy - city.groundH(S.x, S.z) > 0.12) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (2.6 + Math.abs(vf) * 0.09) * dt);
+    }
     S.throttle = throttle;
     // recompose along old axes
     S.vx = fx * vf + rx2 * vl;
@@ -773,15 +781,28 @@ function boot(host: HTMLElement): () => void {
       } else skids.release(w);
     }
     // brown dust kicked up behind the rear tyres on dirt trails, gravel and the forest floor
+    // river crossings: splashing water spray from all four tyres (and no dust while a wheel is in the stream)
+    const wetW = [false, false];
+    for (let w = 0; w < 4; w++) {
+      const lx = w % 2 ? 0.95 : -0.95, lz = w < 2 ? -1.4 : 1.4;
+      const wx = S.x + lx * cs + lz * sn, wz = S.z - lx * sn + lz * cs;
+      const wy = driving ? waterSurfaceY(wx, wz) : NaN;
+      if (Number.isNaN(wy)) continue;
+      const gh = city.groundH(wx, wz);
+      if (w >= 2) wetW[w - 2] = true;
+      if (!S.parking && S.speed > 1.6 && wy - gh > 0.04) spray.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 22, 0.15, 1), wy);
+    }
+    // brown dust kicked up behind the rear tyres on dirt trails, gravel and the forest floor
     for (let w = 0; w < 2; w++) {
       const lx = REAR_X[w], wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
-      if (driving && !S.parking && S.speed > 2.2 && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.8, city.groundH(wx, wz));
+      if (driving && !S.parking && S.speed > 2.2 && !wetW[w] && !onBridge(wx, wz) && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.8, city.groundH(wx, wz));
     }
     const dayL = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
-    smoke.setLight(dayL); dust.setLight(dayL);
+    smoke.setLight(dayL); dust.setLight(dayL); spray.setLight(dayL);
     skids.update(dt);
     smoke.update(dt);
     dust.update(dt);
+    spray.update(dt);
   }
 
   /* ------------------------------------------------------------------ traffic hooks */
@@ -1519,7 +1540,7 @@ function boot(host: HTMLElement): () => void {
     bridge.cars = [];
     cancelAnimationFrame(raf);
     cleanups.forEach((f) => f());
-    skids.dispose(); smoke.dispose(); dust.dispose(); camps.clear();
+    skids.dispose(); smoke.dispose(); dust.dispose(); spray.dispose(); camps.clear();
     musicPlayer.detach();
     audio?.ctx.close().catch(() => null);
     composer.dispose();

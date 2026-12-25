@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { samples, BULB, terrainH } from './route';
-import { sweep, ribbon, mergePlain, asphaltCanvasTex, type PathPt, type Prof } from './sweep';
+import { samples, terrainH } from './route';
+import { ribbon, asphaltCanvasTex, type PathPt } from './sweep';
 import { makeCanvas, mulberry32 } from './math';
+import type { Capsule } from './colliders';
 import {
-  DIRT_TRACKS, MTN_ROAD, PADS, GAPS, GAP_HALF, MT_HW, SUMMIT_PAD, padY, mtnRise, mtnRoadDist, sdOthers, MT,
+  DIRT_TRACKS, MTN_ROAD, PADS, GAPS, GAP_HALF, MT_HW, SUMMIT_PAD, padY, mtnRise, mtnRoadDist, MT,
 } from './offroad';
 
 const ss = (a: number, b: number, v: number) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
@@ -84,10 +85,11 @@ function spireGeometry() {
   return ng;
 }
 
-export interface Offroad { update: (lamp: number) => void }
+export interface Offroad { update: (lamp: number) => void; colliders: Capsule[] }
 
 export function buildOffroad(root: THREE.Group): Offroad {
   const grp = new THREE.Group();
+  const colliders: Capsule[] = [];
   root.add(grp);
 
   /* ============================ dirt & gravel trails: textured ribbons with tyre ruts */
@@ -106,8 +108,6 @@ export function buildOffroad(root: THREE.Group): Offroad {
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x8c8374, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4ef, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xc3cad1, roughness: 0.42, metalness: 0.35, side: THREE.DoubleSide });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x8b6a45, roughness: 0.9 });
   const road = MTN_ROAD.pts as PathPt[];
   const RY = -0.26;
   {
@@ -164,36 +164,7 @@ export function buildOffroad(root: THREE.Group): Offroad {
     const lm = new THREE.Mesh(mergeGeometries(lines, false)!, whiteMat);
     lm.renderOrder = 2; grp.add(lm);
   }
-  // W-beam guardrails + wooden posts along both sides of the mountain road (open at junctions, turnouts and the turnaround)
-  {
-    const front: Prof = [[0, 0.8], [0, 0.76], [-0.07, 0.72], [-0.07, 0.68], [0, 0.64], [0, 0.6], [-0.07, 0.56], [-0.07, 0.52], [0, 0.48], [0, 0.45]];
-    const WB: Prof = [...front, ...front.map(([l, y]) => [l + 0.014, y] as [number, number]).reverse()];
-    const rails: THREE.BufferGeometry[] = [];
-    const posts: { x: number; y: number; z: number }[] = [];
-    const n = road.length;
-    for (const side of [1, -1]) {
-      const open: boolean[] = road.map((p, i) => {
-        if (i < 12) return true;
-        const x = p.x + p.nx * side * (MT_HW + 0.2), z = p.z + p.nz * side * (MT_HW + 0.2);
-        return Math.hypot(x - BULB.x, z - BULB.z) < BULB.r + 2.5 || sdOthers(x, z) < 1.2;
-      });
-      let i = 0;
-      while (i < n - 1) {
-        if (open[i] || open[i + 1]) { i++; continue; }
-        let j = i;
-        while (j < n - 1 && !open[j + 1]) j++;
-        if (j > i) rails.push(sweep(road, () => WB.map(([l, y]) => [side * (MT_HW + 0.15 + l), y - 0.26] as [number, number]), i, j));
-        i = j + 1;
-      }
-      for (let k = 0; k < n; k += 1) if (!open[k]) { const p = road[k]; posts.push({ x: p.x + p.nx * side * (MT_HW + 0.33), y: p.y - 0.26, z: p.z + p.nz * side * (MT_HW + 0.33) }); }
-    }
-    const rg = mergePlain(rails);
-    if (rg) { const m = new THREE.Mesh(rg, railMat); m.castShadow = true; m.frustumCulled = false; grp.add(m); }
-    const post = new THREE.BoxGeometry(0.15, 1.5, 0.15); post.translate(0, 0.25, 0);
-    const pm = new THREE.InstancedMesh(post, postMat, posts.length), mt = new THREE.Matrix4();
-    posts.forEach((p, k) => pm.setMatrixAt(k, mt.makeTranslation(p.x, p.y, p.z)));
-    pm.frustumCulled = false; grp.add(pm);
-  }
+  // (TRUE FREE ROAM: no guardrails on the mountain road either - the slopes on both sides are open ground)
 
   /* ============================ trailheads: two wooden posts + a routed sign at every guardrail gap */
   {
@@ -279,6 +250,8 @@ export function buildOffroad(root: THREE.Group): Offroad {
       if (PADS.some((p) => p.paved && Math.hypot(x - p.x, z - p.z) < p.r + 2.5)) continue;
       boulders.push({ x, z, s: 0.6 + Math.pow(rng(), 2.2) * 3.6, sy: 0.6 + rng() * 0.5, yaw: rng() * 6.28, c: rng() });
     }
+    // large boulders + the turnout stone barrier are solid
+    for (const b of boulders) if (b.s >= 1.0 || (b.s >= 0.5 && PADS.some((p) => p.paved && Math.hypot(b.x - p.x, b.z - p.z) > p.r - 1.2))) colliders.push({ x0: b.x, z0: b.z, x1: b.x, z1: b.z, r: b.s * 0.82 });
     const geo = rockGeometry(11);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, flatShading: true });
     const im = new THREE.InstancedMesh(geo, mat, boulders.length);
@@ -303,6 +276,7 @@ export function buildOffroad(root: THREE.Group): Offroad {
       if (PADS.some((p) => p.paved && Math.hypot(x - p.x, z - p.z) < p.r + 5)) continue;
       spires.push({ x, z, w: 1.6 + rng() * 3.6, h: 6 + Math.pow(rng(), 1.5) * 20, yaw: rng() * 6.28, c: rng() });
     }
+    for (const sp of spires) colliders.push({ x0: sp.x, z0: sp.z, x1: sp.x, z1: sp.z, r: sp.w * 0.62 });
     const sg = spireGeometry();
     const sm = new THREE.InstancedMesh(sg, mat, spires.length);
     spires.forEach((s, i) => {
@@ -317,5 +291,5 @@ export function buildOffroad(root: THREE.Group): Offroad {
     grp.add(sm);
   }
 
-  return { update() { /* static scenery */ } };
+  return { colliders, update() { /* static scenery */ } };
 }

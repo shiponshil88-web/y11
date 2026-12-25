@@ -126,14 +126,16 @@ export class TireSmoke {
   private readonly gy: Float32Array;
   private readonly tint: THREE.Color;
   private head = 0;
-  private readonly acc = [0, 0];
+  private readonly acc = [0, 0, 0, 0];
 
   private readonly dust: boolean;
+  private readonly spray: boolean;
 
-  /** `dust`: soft brown earth puffs (off-road) instead of grey tyre smoke */
-  constructor(scene: THREE.Scene, n = 160, dust = false) {
+  /** `dust`: soft brown earth puffs (off-road) instead of grey tyre smoke · `spray`: bright white water spray kicked up in river crossings */
+  constructor(scene: THREE.Scene, n = 160, dust = false, spray = false) {
     this.N = n;
     this.dust = dust;
+    this.spray = spray;
     const f = () => new Float32Array(n);
     this.px = f(); this.py = f(); this.pz = f(); this.vx = f(); this.vy = f(); this.vz = f();
     this.gy = f();
@@ -151,7 +153,7 @@ export class TireSmoke {
     g.setAttribute('iPos', this.iPos);
     g.setAttribute('iData', this.iData);
     g.instanceCount = n;
-    this.tint = dust ? new THREE.Color(0.52, 0.4, 0.28) : new THREE.Color(0.7, 0.7, 0.72);
+    this.tint = spray ? new THREE.Color(0.85, 0.92, 0.98) : dust ? new THREE.Color(0.52, 0.4, 0.28) : new THREE.Color(0.7, 0.7, 0.72);
     // volumetric-style soft particle: domain-warped, 3-layer billow noise gives a ragged cloudy silhouette that churns as it ages;
     // alpha fades smoothly where the sprite meets the ground plane and where it gets close to the camera (no hard intersection edges)
     const mat = new THREE.ShaderMaterial({
@@ -206,16 +208,27 @@ export class TireSmoke {
   }
 
   /** 0 (night) .. 1 (bright day): keeps the smoke from glowing white in the dark */
-  setLight(day: number) { const v = 0.2 + 0.58 * day; if (this.dust) this.tint.setRGB(v * 0.92, v * 0.72, v * 0.5); else this.tint.setRGB(v, v, v * 1.03); }
+  setLight(day: number) { const v = 0.2 + 0.58 * day; if (this.spray) this.tint.setRGB(v * 1.18, v * 1.26, v * 1.34); else if (this.dust) this.tint.setRGB(v * 0.92, v * 0.72, v * 0.5); else this.tint.setRGB(v, v, v * 1.03); }
 
   /** emit puffs from one rear tyre; `rate` in particles / second */
   emit(wheel: number, dt: number, x: number, z: number, carVx: number, carVz: number, strength: number, y = 0) {
-    this.acc[wheel] += dt * (this.dust ? 7 + 30 * strength : 14 + 46 * strength);
+    this.acc[wheel] += dt * (this.spray ? 16 + 70 * strength : this.dust ? 7 + 30 * strength : 14 + 46 * strength);
     while (this.acc[wheel] >= 1) {
       this.acc[wheel] -= 1;
       const i = this.head;
       this.head = (this.head + 1) % this.N;
       const r = Math.random;
+      if (this.spray) { // water: a fast fountain of small bright droplets thrown up and out of the wheel arch
+        this.px[i] = x + (r() - 0.5) * 0.5; this.py[i] = y + 0.08; this.pz[i] = z + (r() - 0.5) * 0.5; this.gy[i] = y - 0.05;
+        const a = r() * 6.283, sp = 0.6 + r() * 1.9;
+        this.vx[i] = carVx * 0.3 + Math.cos(a) * sp; this.vz[i] = carVz * 0.3 + Math.sin(a) * sp;
+        this.vy[i] = 1.8 + r() * 2.9 * (0.5 + strength);
+        this.age[i] = 0; this.life[i] = 0.5 + r() * 0.7;
+        this.s0[i] = 0.3 + r() * 0.3; this.s1[i] = 0.9 + r() * 0.9 + strength * 0.8;
+        this.a0[i] = 0.3 + 0.34 * strength;
+        this.rot[i] = r() * 6.283; this.rotV[i] = (r() - 0.5) * 1.5;
+        continue;
+      }
       const halo = i % 3 === 0; // layering: every third sprite is a big, faint, long-lived halo around the dense core puffs
       this.px[i] = x + (r() - 0.5) * 0.3; this.py[i] = y + 0.12 + r() * 0.12; this.pz[i] = z + (r() - 0.5) * 0.3; this.gy[i] = y;
       this.vx[i] = carVx * 0.22 + (r() - 0.5) * (halo ? 1.8 : 1.1); this.vz[i] = carVz * 0.22 + (r() - 0.5) * (halo ? 1.8 : 1.1);
@@ -235,6 +248,7 @@ export class TireSmoke {
       this.age[i] += dt;
       const u = Math.min(1, this.age[i] / this.life[i]);
       this.vx[i] *= drag; this.vz[i] *= drag; this.vy[i] *= Math.exp(-dt * 0.9);
+      if (this.spray) this.vy[i] -= 7.5 * dt; // droplets fall back to the stream
       this.px[i] += this.vx[i] * dt; this.py[i] += this.vy[i] * dt; this.pz[i] += this.vz[i] * dt;
       this.rot[i] += this.rotV[i] * dt;
       const grow = 1 - (1 - u) * (1 - u); // quick puff, slow spread

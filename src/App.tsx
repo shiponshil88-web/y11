@@ -4,8 +4,9 @@ import { bridge } from './game/shared';
 import { NODES, nodeX, nodeZ, VILLAS, VD, GAS, VILLA_PRICE } from './game/config';
 import { musicPlayer } from './game/music';
 import { NATURE_MAP } from './game/route';
-import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL, TRAIL_COL } from './game/natureMapDraw';
+import { drawNatureBase, drawBridgeGlyph, drawPineGlyph, drawMountainGlyph, drawCampGlyph, BRIDGE_COL, FOREST_COL, MOUNTAIN_COL, TRAIL_COL, RIVER_COL, BRIDGE_WOOD } from './game/natureMapDraw';
 import { OFFROAD_MAP } from './game/offroad';
+import { RIVER_MAP } from './game/rivers';
 import { drawMallPlot, drawBag } from './game/mallMapDraw';
 import { drawDealerPlot, drawCarGlyph, drawCrystalGlyph } from './game/dealerMapDraw';
 import { drawVillaDistrict, drawGasPlot, drawHouseGlyph, drawPumpGlyph, villaColor } from './game/villaMapDraw';
@@ -376,6 +377,9 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
         haloT('MOUNTAIN RANGE', toX(O.mountain.cx), toY(O.mountain.peakZ - 40), '#fde68a', fsI * 0.8);
         if (v.k >= 1.2) for (const t of O.trails) { if (t.id === 'X2' || t.id === 'L') continue; const m = t.path[Math.floor(t.path.length / 2)]; haloT(t.name, toX(m[0]), toY(m[1]), TRAIL_COL, Math.max(8, fsI * 0.5)); }
         if (v.k >= 1.2) { const m = O.trails[4].path[Math.floor(O.trails[4].path.length / 2)]; haloT('SUMMIT LINK TRAIL', toX(m[0]), toY(m[1]), TRAIL_COL, Math.max(8, fsI * 0.45)); }
+        // winding mountain rivers + rustic timber bridges
+        for (const r of RIVER_MAP.rivers) { const m = r.path[Math.floor(r.path.length * 0.62)]; haloT(r.name, toX(m[0]) + 26, toY(m[1]), RIVER_COL, Math.max(9, fsI * 0.55)); }
+        if (v.k >= 1.5) for (const b of RIVER_MAP.bridges) haloT(`🌉 ${b.name}`, toX(b.x), toY(b.z) + (b.id % 2 ? -14 : 17), BRIDGE_WOOD, Math.max(7, fsI * 0.38));
         if (v.k >= 2) for (const g of O.gaps) haloT(`TRAILHEAD ${g.id}`, toX(g.x), toY(g.z) + (g.id % 2 ? -11 : 12), '#fdba74', Math.max(7, fsI * 0.4));
         if (v.k >= 1.6) haloT('SUMMIT LOOKOUT', toX(O.summit.x), toY(O.summit.z) - 18, '#fde68a', Math.max(8, fsI * 0.5));
         // the player's campsites (G key)

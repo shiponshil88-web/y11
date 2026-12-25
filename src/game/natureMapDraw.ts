@@ -1,5 +1,6 @@
 import { NATURE_MAP, naturalH, vnoise, BR, CONN_Z } from './route';
 import { OFFROAD_MAP, mtnRise } from './offroad';
+import { RIVER_MAP } from './rivers';
 
 /**
  * NATURE EXPANSION on the maps: the connector highway, the SUSPENSION BRIDGE and the PINE FOREST HIGHWAY over the far-side island.
@@ -9,6 +10,8 @@ export const BRIDGE_COL = '#fde68a';
 export const FOREST_COL = '#34d399';
 export const MOUNTAIN_COL = '#fcd34d';
 export const TRAIL_COL = '#c68a52';
+export const RIVER_COL = '#7dd3fc';
+export const BRIDGE_WOOD = '#fcd34d';
 
 let layer: { canvas: HTMLCanvasElement; x0: number; z0: number; w: number; h: number } | null = null;
 /** the island as a small raster (sea cells stay transparent so the ocean shows through); built once and shared by both maps */
@@ -52,6 +55,19 @@ export function drawNatureBase(g: CanvasRenderingContext2D, px: number) {
   g.drawImage(L.canvas, L.x0, L.z0, L.w, L.h);
   g.restore();
 
+  // ---- MOUNTAIN RIVER STREAMS (2 winding creeks from the highlands to the sea): dark casing, bright blue water, pale flow highlight
+  g.save();
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const r of RIVER_MAP.rivers) {
+    const rp = new Path2D();
+    r.path.forEach(([x, z], i) => (i ? rp.lineTo(x, z) : rp.moveTo(x, z)));
+    const w = Math.max(r.hw * 1.7, 3.4 * px);
+    g.strokeStyle = 'rgba(6,40,66,.92)'; g.lineWidth = w + Math.max(1.8, 1.0 * px); g.stroke(rp);
+    g.strokeStyle = '#38bdf8'; g.lineWidth = w; g.stroke(rp);
+    g.strokeStyle = 'rgba(224,247,255,.8)'; g.lineWidth = Math.max(0.9, w * 0.22); g.setLineDash([Math.max(7, 2.6 * px), Math.max(6, 2.2 * px)]); g.stroke(rp); g.setLineDash([]);
+  }
+  g.restore();
+
   g.save();
   g.lineCap = 'butt'; g.lineJoin = 'round';
   // ---- PINE FOREST HIGHWAY: casing, asphalt, yellow centre line, turnaround
@@ -92,6 +108,21 @@ export function drawNatureBase(g: CanvasRenderingContext2D, px: number) {
   for (const gp of O.gaps) {
     g.fillStyle = '#fb923c'; g.strokeStyle = '#05080f'; g.lineWidth = Math.max(1.2, 0.45 * px);
     g.beginPath(); g.arc(gp.x, gp.z, Math.max(5, 1.9 * px), 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+
+  // ---- RUSTIC TIMBER BRIDGES where the highway / dirt trails cross the rivers
+  for (const b of RIVER_MAP.bridges) {
+    g.save();
+    g.translate(b.x, b.z); g.rotate(Math.atan2(b.tz, b.tx));
+    const L = Math.max(b.len, 10 * px), Wd = Math.max(b.hw * 2 * 1.05, 4.6 * px);
+    g.fillStyle = '#4a2c12'; g.fillRect(-L / 2 - Math.max(1, 0.6 * px), -Wd / 2 - Math.max(1, 0.6 * px), L + 2 * Math.max(1, 0.6 * px), Wd + 2 * Math.max(1, 0.6 * px));
+    g.fillStyle = '#b57a3a'; g.fillRect(-L / 2, -Wd / 2, L, Wd);
+    g.strokeStyle = 'rgba(74,44,18,.9)'; g.lineWidth = Math.max(0.6, 0.22 * px);
+    const nP = Math.max(3, Math.min(14, Math.round(L / Math.max(1.8, 2.4 * px))));
+    for (let i = 1; i < nP; i++) { const x = -L / 2 + (i / nP) * L; g.beginPath(); g.moveTo(x, -Wd / 2); g.lineTo(x, Wd / 2); g.stroke(); }
+    g.strokeStyle = '#fde7c0'; g.lineWidth = Math.max(0.9, 0.34 * px);
+    g.beginPath(); g.moveTo(-L / 2, -Wd / 2); g.lineTo(L / 2, -Wd / 2); g.moveTo(-L / 2, Wd / 2); g.lineTo(L / 2, Wd / 2); g.stroke();
+    g.restore();
   }
 
   // ---- CONNECTOR + SUSPENSION BRIDGE (z = -200): wide cream deck, twin towers, main cables

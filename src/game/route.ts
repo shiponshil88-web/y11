@@ -94,6 +94,9 @@ function baseH(x: number, z: number): number {
 }
 export { baseH as naturalH };
 export const isLand = (x: number, z: number) => baseH(x, z) > WATER_LEVEL + 1.1;
+/** TRUE FREE ROAM: the only collision on the island is the outer ocean drop-off (signed distance, negative = drivable land) */
+export const COAST_INSET = 22;
+export function islandSd(x: number, z: number): number { return COAST_INSET - inland(x, z); }
 
 /* ---- centre-line samples */
 export interface RoutePt { x: number; z: number; y: number; s: number; nx: number; nz: number; tx: number; tz: number; hw: number; hwP: number; kappa: number }
@@ -203,7 +206,11 @@ export function farDist(x: number, z: number): number {
 }
 
 /** extension points registered by offroad.ts (dirt trails, mountain + switchback road): keeps route.ts free of import cycles */
-export const hooks: { carve: ((x: number, z: number, h: number) => number) | null; sd: ((x: number, z: number) => number) | null } = { carve: null, sd: null };
+export const hooks: {
+  carve: ((x: number, z: number, h: number) => number) | null; sd: ((x: number, z: number) => number) | null;
+  /** wooden river bridges: deck height under (x, z) or null */
+  ground: ((x: number, z: number) => number | null) | null;
+} = { carve: null, sd: null, ground: null };
 
 /** terrain height: natural hills, levelled and blended into the road corridor, then the off-road / mountain layer */
 export function terrainH(x: number, z: number): number {
@@ -237,6 +244,8 @@ export function routeGroundH(x: number, z: number): number | null {
     }
   }
   if (x < ISLAND.xE + 120) {
+    const bh = hooks.ground ? hooks.ground(x, z) : null; // timber bridges over the river streams
+    if (bh !== null) return bh;
     const q = queryRoute(x, z);
     if (q && q.d <= q.hw + 0.9) return q.y;
     if (q && q.d <= q.hw + 3.2 && x < ISLAND.xE + 20) return lerp(q.y, terrainH(x, z), ss(q.hw + 0.9, q.hw + 3.2, q.d)); // smooth step down through a guardrail gap
@@ -253,13 +262,10 @@ const sdBox = (px: number, pz: number, cx: number, cz: number, hx: number, hz: n
 /** signed distance to the free (drivable) region of the bridge / highway: negative inside. Used as one more `max(-sd)` term of the world-edge obstacle */
 export function routeSdFree(x: number, z: number): number {
   let sd = 1e9;
+  // the suspension bridge deck (concrete barriers either side = the ocean drop-off) stays a corridor
   if (x < BR.x0 + 2 && x > BR.end - 2) sd = sdBox(x, z, (BR.x0 + BR.end) / 2, CONN_Z, (BR.x0 - BR.end) / 2 + 2, BR.hwRoad);
-  if (x < ISLAND.xE + 120) {
-    const q = queryRoute(x, z);
-    if (q) sd = Math.min(sd, q.d - q.hw);
-    sd = Math.min(sd, Math.hypot(x - BULB.x, z - BULB.z) - BULB.r + 0.4);
-    if (hooks.sd) sd = Math.min(sd, hooks.sd(x, z)); // dirt trails, guardrail gaps, mountain road + lookouts
-  }
+  // the island is OPEN WORLD: forest floor, meadows, river banks, mountain slopes - only the coast is a wall
+  if (x < ISLAND.xE + 60) sd = Math.min(sd, islandSd(x, z));
   return sd;
 }
 

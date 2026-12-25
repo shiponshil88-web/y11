@@ -13,6 +13,7 @@ import { buildBeach, type Beach } from './beach';
 import { buildCave, type Cave } from './cave';
 import { buildBridge, type Bridge } from './bridge';
 import { buildForest, type Forest } from './forest';
+import type { RiverEnv } from './riverBuild';
 import { TreeSystem, type TreeSpot } from './trees';
 import { routeSdFree, routeGroundH, routeObstacles } from './route';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
@@ -62,7 +63,7 @@ export interface City {
   /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
   cave: Cave;
   /** NATURE EXPANSION part 1: connector highway + suspension bridge (lamps / beacons) + pine forest highway (chevron sheeting) */
-  nature: { update: (lamp: number, t: number) => void; bridge: Bridge; forest: Forest };
+  nature: { update: (lamp: number, t: number, env?: RiverEnv) => void; bridge: Bridge; forest: Forest };
 }
 
 /* slip geometry shared with AI + markings */
@@ -845,6 +846,8 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   /* NATURE EXPANSION · PART 1: connector highway -> suspension bridge -> pine forest highway (emissive lamps only, one InstancedMesh of pines) */
   const bridgeRig = buildBridge(root);
   const forest = buildForest(root);
+  // open-world forest: the only solid things on the island are trunks, big boulders / spires, big river stones and bridge railings
+  obstacles.push({ minx: forest.colliders.minx - 6, maxx: forest.colliders.maxx + 6, minz: forest.colliders.minz - 6, maxz: forest.colliders.maxz + 6, sd: forest.colliders.sd });
 
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
@@ -880,6 +883,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
     beach, mall, dealer, cave, villas, gas,
-    nature: { update: (lamp, t) => { bridgeRig.update(lamp, t); forest.update(lamp, t); }, bridge: bridgeRig, forest },
+    nature: { update: (lamp: number, t: number, env?: RiverEnv) => { bridgeRig.update(lamp, t); forest.update(lamp, t, env); }, bridge: bridgeRig, forest },
   };
 }
