@@ -147,7 +147,7 @@ export function buildPlayerCar(mats: CarMats) {
   car.add(show);
 
   /* ---------------------------------------------------------------- materials */
-  const paint = new THREE.MeshPhysicalMaterial({ color: 0xa8123f, metalness: 0.62, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: 0xa8123f, metalness: 0.62, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.14, envMapIntensity: 1.15 });
   const black = new THREE.MeshStandardMaterial({ color: 0x07080b, roughness: 0.35, metalness: 0.4 });
   const matte = new THREE.MeshStandardMaterial({ color: 0x0a0b0e, roughness: 0.85, metalness: 0.1 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ec, roughness: 0.3, metalness: 0.55 });

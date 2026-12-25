@@ -13,6 +13,7 @@ import { buildBeach, type Beach } from './beach';
 import { buildCave, type Cave } from './cave';
 import { buildBridge, type Bridge } from './bridge';
 import { buildForest, type Forest } from './forest';
+import { TreeSystem, type TreeSpot } from './trees';
 import { routeSdFree, routeGroundH, routeObstacles } from './route';
 import { clamp, lerp, mulberry32, rr, rpick, type Rng } from './math';
 import {
@@ -420,8 +421,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const padLightGeos: THREE.BufferGeometry[] = [];
   const crownNeon: THREE.BufferGeometry[][] = [[], [], [], []];
   const signGeos: THREE.BufferGeometry[][] = signMats.map(() => []);
-  const trunkGeos: THREE.BufferGeometry[] = [];
-  const leafGeos: THREE.BufferGeometry[] = [];
 
   const winBox = (w: number, h: number, d: number, x: number, y0: number, z: number, mi: number) => {
     const g = new THREE.BoxGeometry(w, h, d);
@@ -694,22 +693,18 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     return Math.max(24, H);
   };
 
+  // city trees: instanced fractal broadleaf (+ a few pines); spots are collected here and instanced once at the end
+  const treeSpots: (TreeSpot & { dispose: () => void })[] = [];
   const tree = (x: number, z: number, s: number) => {
-    const t = new THREE.CylinderGeometry(0.22 * s, 0.32 * s, 2.6 * s, 6);
-    t.translate(x, 1.3 * s, z);
-    trunkGeos.push(t);
-    const c1 = new THREE.ConeGeometry(2.1 * s, 5 * s, 8);
-    c1.translate(x, 2.6 * s + 2.4 * s, z);
-    const c2 = new THREE.ConeGeometry(1.5 * s, 4 * s, 8);
-    c2.translate(x, 2.6 * s + 5.4 * s, z);
-    leafGeos.push(c1, c2);
+    const h = (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1, f = Math.abs(h);
+    treeSpots.push({ x, y: 0, z, s: s * 0.85, w: 0.9 + 0.2 * f, yaw: f * 6.283, tint: Math.abs((Math.sin(x * 3.7 - z * 5.1) * 9137.3) % 1), species: f < 0.22 ? 'pine' : 'broadleaf', dispose() {} });
   };
 
   /* Edenfall Galleria plot: the block is generated exactly as before (so the random sequence - and therefore every OTHER
    * building in the city - is unchanged) and then its towers are thrown away and replaced by the mall. */
   const ghostSnap = () => {
     const lists: THREE.BufferGeometry[][] = [
-      ...facadeGeos, roofGeos, spireGeos, beaconGeos, padGeos, padLightGeos, ...crownNeon, ...signGeos, trunkGeos, leafGeos, ...ledGeos, ledFrameGeos,
+      ...facadeGeos, roofGeos, spireGeos, beaconGeos, padGeos, padLightGeos, ...crownNeon, ...signGeos, treeSpots as unknown as THREE.BufferGeometry[], ...ledGeos, ledFrameGeos,
     ];
     const lens = lists.map((l) => l.length), obsLen = obstacles.length;
     return () => {
@@ -836,8 +831,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       m.renderOrder = 2;
       root.add(m);
     }
-  mk(trunkGeos, new THREE.MeshStandardMaterial({ color: 0x4a3322, roughness: 1 }), true);
-  mk(leafGeos, new THREE.MeshStandardMaterial({ color: 0x24573a, roughness: 0.9 }), true, true);
+  new TreeSystem(root, treeSpots);
   void SIGNS;
   void rpick;
 
@@ -886,6 +880,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
     beach, mall, dealer, cave, villas, gas,
-    nature: { update: (lamp, t) => { bridgeRig.update(lamp, t); forest.update(lamp); }, bridge: bridgeRig, forest },
+    nature: { update: (lamp, t) => { bridgeRig.update(lamp, t); forest.update(lamp, t); }, bridge: bridgeRig, forest },
   };
 }

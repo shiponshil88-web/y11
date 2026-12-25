@@ -69,7 +69,7 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
   const open = cfg.roof.length === 0;
 
   /* ---------------------------------------------------------------- materials */
-  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.paint, metalness: cfg.metal, roughness: cfg.rough, clearcoat: cfg.clearcoat, clearcoatRoughness: 0.1 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.paint, metalness: cfg.metal, roughness: cfg.rough, clearcoat: 0.9, clearcoatRoughness: 0.14, envMapIntensity: 1.15 });
   const black = new THREE.MeshStandardMaterial({ color: 0x07080b, roughness: 0.35, metalness: 0.4 });
   const matte = new THREE.MeshStandardMaterial({ color: 0x0a0b0e, roughness: 0.85, metalness: 0.1 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ec, roughness: 0.25, metalness: 0.7 });

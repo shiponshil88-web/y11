@@ -5,6 +5,7 @@
  *   city (2nd ST avenue, z = -200) -> connector on the beach -> approach causeway / viaduct -> suspension bridge -> abutment -> forest highway
  */
 import { sandH } from './config';
+import { vnoise, fbm, ridged } from './noise';
 
 export const CONN_Z = -200; // the connector leaves the city along the 2nd street avenue (z = -200)
 export const DECK = 17; // asphalt height of the level bridge deck
@@ -59,18 +60,8 @@ function heading(s: number): number {
   return seg(1160, 1340, 0.46, 0.0);
 }
 
-/* ---- deterministic value noise (terrain relief) */
-const hash2 = (ix: number, iz: number) => {
-  let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-};
-export function vnoise(x: number, z: number): number {
-  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
-  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
-  const a = hash2(ix, iz), b = hash2(ix + 1, iz), c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
-  return lerp(lerp(a, b, ux), lerp(c, d, ux), uz);
-}
+/* ---- deterministic value noise + FBM (terrain relief) lives in noise.ts */
+export { vnoise };
 
 /* ---- the island: x -1350 .. -2860, z -1010 .. 720, wavy coastline on every side */
 export const ISLAND = { xE: -1350, xW: -2860, zN: -1010, zS: 720 };
@@ -85,12 +76,20 @@ function inland(x: number, z: number): number {
     ISLAND.zS + wob(x, 4) - z,
   );
 }
-/** natural (un-levelled) terrain height */
+/** natural (un-levelled) terrain height: domain-warped multi-octave FBM rolling valleys + ridged-multifractal crests */
 function baseH(x: number, z: number): number {
   const u = inland(x, z);
   if (u <= 0) return -4.6;
-  const n = 0.55 * vnoise(x / 240, z / 240) + 0.3 * vnoise(x / 105 + 9, z / 105 - 4) + 0.15 * vnoise(x / 42 - 3, z / 42 + 7);
-  const hill = 7 + 27 * Math.pow(n, 1.35) + 12 * ss(60, 700, u);
+  // domain warp: bends the contours into organic, erosion-like shapes
+  const wx = x + 80 * (fbm(x / 190 + 3.1, z / 190 - 7.7, 3) - 0.5);
+  const wz = z + 80 * (fbm(x / 190 - 5.5, z / 190 + 1.3, 3) - 0.5);
+  const roll = fbm(wx / 260, wz / 260, 6);               // rolling forest valleys (down to ~8 m wavelengths)
+  const crest = ridged(wx / 340 + 8, wz / 340 - 2, 5);   // ridge lines
+  const inl = ss(60, 700, u);
+  let n = 0.66 * roll + 0.34 * Math.min(1, crest * 1.45);
+  n = Math.min(1, Math.max(0, 0.5 + (n - 0.5) * 1.55));
+  const detail = (fbm(x / 34 + 40, z / 34 - 12, 3) - 0.5) * 4.2 * ss(25, 120, u); // fine hummocks and gullies
+  const hill = 7 + 27 * Math.pow(n, 1.35) + 12 * inl + 9 * crest * crest * inl + detail;
   return -4.6 + (hill + 4.6) * Math.pow(ss(0, 70, u), 1.25);
 }
 export { baseH as naturalH };

@@ -47,12 +47,11 @@ function addContactShadow(g: THREE.Group, w: number, l: number, zc = 0) {
   s.name = 'contactShadow';
   g.add(s);
 }
-export const trafficColors = ['#7c3aed', '#0e7490', '#b45309', '#475569', '#be123c', '#1d4ed8', '#4d7c0f'].map(
-  (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.35 })
-);
-export const truckColors = ['#64748b', '#9a3412', '#334155', '#115e59'].map(
-  (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.2 })
-);
+// clearcoat metallic car paint: a tinted metallic base under a glossy lacquer layer
+const paintMat = (c: string, rough: number, metal: number) =>
+  new THREE.MeshPhysicalMaterial({ color: c, roughness: rough, metalness: metal, clearcoat: 0.9, clearcoatRoughness: 0.14, envMapIntensity: 1.1 });
+export const trafficColors = ['#7c3aed', '#0e7490', '#b45309', '#475569', '#be123c', '#1d4ed8', '#4d7c0f'].map((c) => paintMat(c, 0.38, 0.55));
+export const truckColors = ['#64748b', '#9a3412', '#334155', '#115e59'].map((c) => paintMat(c, 0.55, 0.3));
 
 function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, shadow = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);

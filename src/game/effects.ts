@@ -122,6 +122,8 @@ export class TireSmoke {
   private readonly rot: Float32Array; private readonly rotV: Float32Array;
   private readonly iPos: THREE.InstancedBufferAttribute;
   private readonly iData: THREE.InstancedBufferAttribute;
+  private readonly iEx: THREE.InstancedBufferAttribute;
+  private readonly gy: Float32Array;
   private readonly tint: THREE.Color;
   private head = 0;
   private readonly acc = [0, 0];
@@ -134,6 +136,7 @@ export class TireSmoke {
     this.dust = dust;
     const f = () => new Float32Array(n);
     this.px = f(); this.py = f(); this.pz = f(); this.vx = f(); this.vy = f(); this.vz = f();
+    this.gy = f();
     this.age = f().fill(1); this.life = f().fill(1); this.s0 = f(); this.s1 = f(); this.a0 = f(); this.rot = f(); this.rotV = f();
     const quad = new THREE.PlaneGeometry(1, 1);
     const g = new THREE.InstancedBufferGeometry();
@@ -142,38 +145,57 @@ export class TireSmoke {
     g.setAttribute('uv', quad.getAttribute('uv'));
     this.iPos = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.iData = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    this.iEx = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < n; i++) this.iData.setW(i, Math.random());
+    g.setAttribute('iEx', this.iEx);
     g.setAttribute('iPos', this.iPos);
     g.setAttribute('iData', this.iData);
     g.instanceCount = n;
     this.tint = dust ? new THREE.Color(0.52, 0.4, 0.28) : new THREE.Color(0.7, 0.7, 0.72);
+    // volumetric-style soft particle: domain-warped, 3-layer billow noise gives a ragged cloudy silhouette that churns as it ages;
+    // alpha fades smoothly where the sprite meets the ground plane and where it gets close to the camera (no hard intersection edges)
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: false,
       uniforms: { uTint: { value: this.tint } },
       vertexShader: `
-        attribute vec3 iPos; attribute vec4 iData;
-        varying vec2 vUv; varying float vA; varying float vSeed;
+        attribute vec3 iPos; attribute vec4 iData; attribute vec2 iEx;
+        varying vec2 vUv; varying float vA; varying float vSeed; varying float vU; varying float vWY; varying float vG; varying float vDepth;
         void main(){
-          vUv = uv; vA = iData.y; vSeed = iData.w;
+          vUv = uv; vA = iData.y; vSeed = iData.w; vU = iEx.x; vG = iEx.y;
           float c = cos(iData.z), s = sin(iData.z);
           vec2 p = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * iData.x;
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
+          vWY = iPos.y + dot(vec3(p, 0.0), viewMatrix[1].xyz); // world height of this corner
+          vDepth = -mv.z;
           mv.xy += p;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        uniform vec3 uTint; varying vec2 vUv; varying float vA; varying float vSeed;
+        uniform vec3 uTint;
+        varying vec2 vUv; varying float vA; varying float vSeed; varying float vU; varying float vWY; varying float vG; varying float vDepth;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y); }
+        float billow(vec2 p, float seed){
+          vec2 q = p + seed * 13.0;
+          vec2 w = vec2(n(q * 1.3), n(q * 1.3 + 7.7)) - 0.5;
+          float a = n(q * 1.9 + w * 1.6) * 0.55;
+          a += n(q * 3.9 - w * 2.2 + 3.1) * 0.30;
+          a += n(q * 8.3 + w * 3.0 + 11.0) * 0.15;
+          return a;
+        }
         void main(){
           vec2 p = vUv * 2.0 - 1.0;
           float r = length(p);
-          float edge = smoothstep(1.0, 0.15, r);
-          float cloud = n(p * 2.4 + vSeed * 13.0) * 0.6 + n(p * 5.0 + vSeed * 5.0) * 0.4;
-          float a = edge * edge * (0.45 + 0.75 * cloud) * vA;
+          float cl = billow(p, vSeed + vU * 0.4);
+          float shape = 1.0 - smoothstep(0.32, 1.0, r + (cl - 0.5) * 0.75); // ragged, billowy outline
+          float dens = shape * (0.5 + 0.95 * cl);
+          float ground = smoothstep(-0.06, 0.32, vWY - vG);                  // soft contact with the road / terrain
+          float near = smoothstep(0.6, 3.2, vDepth);                          // soft near-camera fade (cockpit / chase cam)
+          float a = dens * dens * vA * ground * near;
           if (a < 0.004) discard;
-          gl_FragColor = vec4(uTint * mix(0.72, 1.0, cloud), a);
+          float lit = (0.7 + 0.3 * (p.y * 0.5 + 0.5)) * (0.84 + 0.3 * cl) * mix(0.82, 1.0, shape); // sun-lit tops, shaded undersides
+          gl_FragColor = vec4(uTint * lit, a);
         }`,
     });
     this.mesh = new THREE.Mesh(g, mat);
@@ -194,12 +216,14 @@ export class TireSmoke {
       const i = this.head;
       this.head = (this.head + 1) % this.N;
       const r = Math.random;
-      this.px[i] = x + (r() - 0.5) * 0.3; this.py[i] = y + 0.12 + r() * 0.12; this.pz[i] = z + (r() - 0.5) * 0.3;
-      this.vx[i] = carVx * 0.22 + (r() - 0.5) * 1.1; this.vz[i] = carVz * 0.22 + (r() - 0.5) * 1.1;
-      this.vy[i] = 0.55 + r() * 0.95;
-      this.age[i] = 0; this.life[i] = 1.1 + r() * 1.1;
-      this.s0[i] = 0.6 + r() * 0.5; this.s1[i] = (this.dust ? 2.6 : 2.0) + r() * 1.3 + strength * 1.0;
-      this.a0[i] = this.dust ? 0.1 + 0.2 * strength : 0.16 + 0.26 * strength;
+      const halo = i % 3 === 0; // layering: every third sprite is a big, faint, long-lived halo around the dense core puffs
+      this.px[i] = x + (r() - 0.5) * 0.3; this.py[i] = y + 0.12 + r() * 0.12; this.pz[i] = z + (r() - 0.5) * 0.3; this.gy[i] = y;
+      this.vx[i] = carVx * 0.22 + (r() - 0.5) * (halo ? 1.8 : 1.1); this.vz[i] = carVz * 0.22 + (r() - 0.5) * (halo ? 1.8 : 1.1);
+      this.vy[i] = (halo ? 0.4 : 0.55) + r() * 0.95;
+      this.age[i] = 0; this.life[i] = (halo ? 1.5 : 1.0) + r() * 1.1;
+      this.s0[i] = (halo ? 1.1 : 0.6) + r() * 0.5;
+      this.s1[i] = ((this.dust ? 3.0 : 2.2) + r() * 1.4 + strength * 1.2) * (halo ? 1.5 : 1.0); // dynamic expansion
+      this.a0[i] = (this.dust ? 0.12 + 0.24 * strength : 0.18 + 0.3 * strength) * (halo ? 0.55 : 1.0);
       this.rot[i] = r() * 6.283; this.rotV[i] = (r() - 0.5) * 0.9;
     }
   }
@@ -217,9 +241,11 @@ export class TireSmoke {
       const fade = Math.min(1, u * 9) * (1 - u) * (1 - u * 0.2);
       this.iPos.setXYZ(i, this.px[i], this.py[i], this.pz[i]);
       this.iData.setXYZ(i, this.s0[i] + (this.s1[i] - this.s0[i]) * grow, this.a0[i] * fade, this.rot[i]);
+      this.iEx.setXY(i, u, this.gy[i]);
     }
     this.iPos.needsUpdate = true;
     this.iData.needsUpdate = true;
+    this.iEx.needsUpdate = true;
   }
 
   dispose() {

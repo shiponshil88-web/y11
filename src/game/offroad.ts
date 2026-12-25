@@ -5,7 +5,8 @@
  * It plugs into route.ts through `hooks` (terrain carving + the drivable-corridor signed distance), so every existing consumer of
  * `terrainH` / `routeGroundH` / `routeSdFree` (terrain mesh, car + walker ground height, world-edge collision) sees the new terrain.
  */
-import { samples, HW, BULB, ISLAND, terrainBase, naturalH, queryRoute, hooks, vnoise } from './route';
+import { samples, HW, BULB, ISLAND, terrainBase, naturalH, queryRoute, hooks } from './route';
+import { fbm, ridged } from './noise';
 
 const ss = (a: number, b: number, v: number) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -179,9 +180,12 @@ export function mtnRise(x: number, z: number): number {
   if (u < -70 || u > RISE[RISE.length - 1][0]) return 0;
   const r = riseU(u);
   if (r <= 0) return 0;
-  // craggy ridges: ridged noise, only on the upper slopes
-  const n1 = 1 - Math.abs(vnoise(x / 23, z / 23) * 2 - 1), n2 = 1 - Math.abs(vnoise(x / 9.5 + 7, z / 9.5 - 3) * 2 - 1);
-  const crag = (Math.pow(n1, 2.4) * (9 + r * 0.1) + Math.pow(n2, 3) * 4 + (vnoise(x / 4.2, z / 4.2) - 0.5) * 2.2) * ss(8, 36, r);
+  // craggy ridges: domain-warped ridged-multifractal FBM sculpts crests, gullies and eroded faces on the upper slopes
+  const wx = x + 15 * (fbm(x / 42 + 1.7, z / 42 - 3.3, 2) - 0.5) * 2, wz = z + 15 * (fbm(x / 42 - 8.1, z / 42 + 5.9, 2) - 0.5) * 2;
+  const ridge = ridged(wx / 48, wz / 48, 5);
+  const rock = fbm(x / 7.5 + 2, z / 7.5 - 5, 3); // fine fractured-rock relief
+  const bench = Math.sin((r + ridge * 14) * 0.55) * 0.9; // weak stratified ledges
+  const crag = (Math.pow(Math.min(1, ridge * 1.35), 1.9) * (13 + r * 0.2) + (rock - 0.5) * 4.4 + bench) * ss(8, 36, r);
   return (r + crag) * m;
 }
 const natH = (x: number, z: number) => terrainBase(x, z) + mtnRise(x, z);

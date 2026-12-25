@@ -3,6 +3,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { GradeShader } from './grade';
+import { treeView } from './trees';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
 import { P, RING_IN, RING_OUT, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer, GAS, VD, VILLAS, VILLA_PRICE, inGasStation, inVillaDistrict, type VillaDef } from './config';
 import { drawMallPlot, drawBag } from './mallMapDraw';
@@ -62,7 +65,7 @@ function boot(host: HTMLElement): () => void {
   /* ------------------------------------------------------------------ renderer */
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
-  renderer.setPixelRatio(DPR);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0)); // integrated-GPU budget: never render above 1x
   renderer.setSize(innerWidth, innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -82,11 +85,15 @@ function boot(host: HTMLElement): () => void {
   composer.renderTarget1.samples = 4;
   composer.renderTarget2.samples = 4;
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.5, 0.94);
-  bloom.strength = 0.32;
-  bloom.threshold = 0.94;
+  // selective bloom: only HDR energy above the 0.92 luminance threshold glows (sun glints, headlights, city lights)
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.5, 0.92);
+  bloom.strength = 0.34;
+  bloom.threshold = 0.92;
   bloom.radius = 0.5;
   composer.addPass(bloom);
+  // cinematic grade (warm highlights / cool shadows / contrast) in linear HDR, then ACES tone-mapping in the OutputPass
+  const grade = new ShaderPass(GradeShader);
+  composer.addPass(grade);
   composer.addPass(new OutputPass());
 
   /* ------------------------------------------------------------------ lights */
@@ -196,8 +203,8 @@ function boot(host: HTMLElement): () => void {
   cave.attach(walker.human, camera);
   // drift effects: 300-quad ring buffer of skid marks + pooled tyre smoke
   const skids = new SkidMarks(scene, 300);
-  const smoke = new TireSmoke(scene, 160);
-  const dust = new TireSmoke(scene, 240, true); // soft brown dust behind the tyres on dirt trails / forest floor
+  const smoke = new TireSmoke(scene, 220);
+  const dust = new TireSmoke(scene, 320, true); // soft brown dust behind the tyres on dirt trails / forest floor
   const camps = new Camps(scene, city.groundH); // player campsites (G): tent + fire ring + BBQ, max 3
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
@@ -512,6 +519,7 @@ function boot(host: HTMLElement): () => void {
     city.dealer.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, px: act.x, pz: act.z });
     city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
     city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
+    treeView.x = camera.position.x; treeView.z = camera.position.z;
     city.nature.update(ENV.lamp, nowMs / 1000);
     camps.update(Math.min(0.1, Math.max(0, (nowMs - campClock) / 1000)), nowMs / 1000, ENV.lamp);
     campClock = nowMs;
@@ -767,7 +775,7 @@ function boot(host: HTMLElement): () => void {
     // brown dust kicked up behind the rear tyres on dirt trails, gravel and the forest floor
     for (let w = 0; w < 2; w++) {
       const lx = REAR_X[w], wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
-      if (driving && !S.parking && S.speed > 2.2 && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.3, city.groundH(wx, wz));
+      if (driving && !S.parking && S.speed > 2.2 && loose(wx, wz)) dust.emit(w, dt, wx, wz, S.vx, S.vz, clamp(S.speed / 24, 0.12, 1) * 0.85 + driftAmt * 0.8, city.groundH(wx, wz));
     }
     const dayL = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
     smoke.setLight(dayL); dust.setLight(dayL);
