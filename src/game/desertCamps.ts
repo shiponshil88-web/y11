@@ -3,11 +3,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glowTex } from './shared';
 import { makeCanvas, mulberry32 } from './math';
 import { CAMP } from './desertCore';
+import { buildMainCamp, type MainCamp } from './mainCamp';
 
 /**
  * GULF DESERT CAMPS (G on foot, anywhere in the dunes): a traditional woven MAJLIS tent (sadu-striped goat-hair roof, carpets, floor cushions,
  * dallah coffee pot), a glowing bonfire with rising sparks + smoke, a BBQ grill and a ring of seating. Three player rigs are recycled
- * (max 3 desert camps) + the pre-built MAIN DESERT CAMP OASIS (two tents, camels, pond palms live in desertBuild). Fire light = emissive materials
+ * (max 3 desert camps) + the pre-built MAIN camp: AL BADAYER DESERT CAMP (mainCamp.ts; pond + palms live in desertBuild). Fire light = emissive materials
  * + additive glow sprites + Points sparks: no PointLights.
  */
 export const MAX_DESERT_CAMPS = 3;
@@ -119,15 +120,16 @@ export class DesertCamps {
   readonly main: DCamp = { x: CAMP.x, z: CAMP.z, yaw: CAMP.yaw };
   private readonly rigs: Rig[] = [];
   private readonly slot: number[] = [];
-  private mainRig: Rig;
+  private mainCamp: MainCamp; // AL BADAYER DESERT CAMP compound (mainCamp.ts)
   private readonly M: ReturnType<typeof DesertCamps.materials>;
 
   constructor(scene: THREE.Scene, private groundH: (x: number, z: number) => number) {
     this.M = DesertCamps.materials();
     for (let i = 0; i < MAX_DESERT_CAMPS; i++) { const r = this.buildRig(i, false); r.group.visible = false; scene.add(r.group); this.rigs.push(r); }
-    this.mainRig = this.buildRig(9, true);
-    scene.add(this.mainRig.group);
-    this.place(this.mainRig, this.main);
+    this.mainCamp = buildMainCamp(Merge, this.M as unknown as Record<string, THREE.Material>);
+    this.mainCamp.group.position.set(CAMP.x, CAMP.y, CAMP.z);
+    this.mainCamp.group.rotation.y = CAMP.yaw;
+    scene.add(this.mainCamp.group);
   }
 
   private static materials() {
@@ -375,8 +377,9 @@ export class DesertCamps {
     this.M.sign.emissiveIntensity = 0.15 + lamp * 0.6;
     const near = (c: DCamp) => Math.hypot(c.x - px, c.z - pz) < 320;
     this.list.forEach((c, i) => { const rig = this.rigs[this.slot[i]]; rig.group.visible = near(c) || Math.hypot(c.x - px, c.z - pz) < 700; if (near(c)) this.animate(rig, dt, t, lamp); });
-    if (near(this.main)) this.animate(this.mainRig, dt, t, lamp);
+    this.mainCamp.group.visible = Math.hypot(this.main.x - px, this.main.z - pz) < 1100;
+    if (near(this.main)) this.mainCamp.update(dt, t, lamp);
   }
 
-  dispose() { this.clear(); for (const r of this.rigs) r.group.removeFromParent(); this.mainRig.group.removeFromParent(); }
+  dispose() { this.clear(); for (const r of this.rigs) r.group.removeFromParent(); this.mainCamp.group.removeFromParent(); }
 }

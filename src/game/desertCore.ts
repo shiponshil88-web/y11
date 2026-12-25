@@ -13,7 +13,9 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const DX0 = RING_OUT; // west edge of the desert terrain (the outer edge of the fringe ring, x = 523)
 export const DX1 = 3330, DZ = 1400; // drivable desert box: x = 555 .. 3330, |z| <= 1400
-export const PW = 10.8; // paved half-width: 4 lanes (3.7 m) + 1.8 m painted median + hard shoulders
+export const PW = 16; // paved half-width (HAJWALA highway: 4 lanes + 1.8 m median + 7.7 m paved run-off shoulders each side = 32 m wide)
+/** paved half-width at highway param x: the old 10.8 m width where the highway leaves the city ring, widening smoothly to PW in the open desert */
+export const pwAt = (x: number) => 10.8 + (PW - 10.8) * sstep(560, 780, x);
 export const MED = 0.9; // half-width of the painted median
 export const LANE_W = 3.7;
 export const HWY_X0 = RING_IN; // the highway starts where the central avenue ends
@@ -70,9 +72,37 @@ export const inRestStop = (x: number, z: number) => { if (x < REST.x - 120 || x 
 
 /* ------------------------------------------------------------------ main desert camp oasis (dune valley, south of the highway) */
 export const CAMP = (() => {
-  const x = 2300, z = zc(x) + 560;
-  return { x, z, y: 1.6, r0: 44, r1: 150, yaw: -0.5, pond: { x: x + 21, z: z - 12, r: 8.5 } };
+  const x = 2300, z = zc(x) + 330;
+  return { x, z, y: 1.6, r0: 66, r1: 170, yaw: 0, pond: { x: x - 34, z: z - 30, r: 8.5 } };
 })();
+/** AL BADAYER DESERT CAMP compound layout (radius ~55 m). Local frame = world offset from CAMP (yaw 0): +x east, +z south, the highway lies to the NORTH (-z) */
+export const CAMP_L = (() => {
+  const torches: [number, number][] = [];
+  for (let i = 0; i < 30; i++) { const a = (i / 30) * TAU, x = Math.cos(a) * 51, z = Math.sin(a) * 51; if (z < -40 && Math.abs(x) < 7) continue; torches.push([x, z]); } // gap = north gate
+  torches.push([-5, -46], [5, -46]); // flank the gate sign
+  return {
+    R: 55,
+    fire: { x: 0, z: 0, r: 2.3 },
+    majlis: { x: 0, z: 30, w: 24, d: 12 },
+    bbq: { x: -21, z: -9, len: 8 },
+    lot: { x: 28, z: -20, w: 24, d: 20 },
+    tables: [[-27, 6], [-27, 14], [-35, 10]] as [number, number][],
+    sign: { x: 0, z: -44 },
+    torches,
+  };
+})();
+/** true where a palm / prop must not stand (fire plaza, BBQ, Majlis, parking lot, picnic tables, gate) */
+export function campBlocked(lx: number, lz: number): boolean {
+  const L = CAMP_L;
+  if (Math.hypot(lx, lz) < 11) return true;
+  if (Math.hypot(lx - L.bbq.x, lz - L.bbq.z) < 9) return true;
+  if (Math.abs(lx - L.majlis.x) < L.majlis.w / 2 + 6 && Math.abs(lz - L.majlis.z) < L.majlis.d / 2 + 6) return true;
+  if (Math.abs(lx - L.lot.x) < L.lot.w / 2 + 4 && Math.abs(lz - L.lot.z) < L.lot.d / 2 + 4) return true;
+  for (const [tx, tz] of L.tables) if (Math.hypot(lx - tx, lz - tz) < 6) return true;
+  if (Math.abs(lx) < 8 && lz < -30) return true;
+  if (Math.hypot(lx + 34, lz + 30) < 10) return true; // the pond
+  return false;
+}
 
 /* ------------------------------------------------------------------ dunes */
 const W1 = 0.62, W2 = 0.62 + 0.38;
@@ -102,7 +132,7 @@ function duneField(x: number, z: number): number {
 /** distance to the nearest paved surface (negative inside): highway, rest-stop lot, turn-around plaza */
 export function pavedDist(x: number, z: number): number {
   const q = hwyQ(x, z);
-  let d = q.xs <= PLAZA_X ? Math.abs(q.lat) - PW : 1e3;
+  let d = q.xs <= PLAZA_X ? Math.abs(q.lat) - pwAt(q.xs) : 1e3;
   d = Math.min(d, Math.hypot(x - PLAZA_X, z - zc(PLAZA_X)) - PLAZA_R, padSd(x, z));
   return d;
 }
@@ -115,7 +145,7 @@ export function terrainH(x: number, z: number): number {
   const dcx = x - CAMP.x, dcz = z - CAMP.z;
   if (Math.abs(dcx) < 420 && Math.abs(dcz) < 420) {
     const dc = Math.hypot(dcx, dcz);
-    const bowl = 9 * sstep(60, 150, dc) * (1 - sstep(190, 330, dc));
+    const bowl = 9 * sstep(80, 170, dc) * (1 - sstep(200, 330, dc));
     h = mix(CAMP.y, h + bowl, sstep(CAMP.r0, CAMP.r1, dc));
     const dp = Math.hypot(x - CAMP.pond.x, z - CAMP.pond.z);
     h -= 0.7 * (1 - sstep(CAMP.pond.r - 3, CAMP.pond.r + 3, dp));
@@ -123,7 +153,7 @@ export function terrainH(x: number, z: number): number {
   // paved surfaces + embankments
   const q = hwyQ(x, z);
   const pd = Math.hypot(x - PLAZA_X, z - zc(PLAZA_X)) - PLAZA_R;
-  let rd = q.xs <= PLAZA_X ? Math.abs(q.lat) - PW : 1e3;
+  let rd = q.xs <= PLAZA_X ? Math.abs(q.lat) - pwAt(q.xs) : 1e3;
   rd = Math.min(rd, pd, padSd(x, z));
   if (rd < 85) {
     const yr = yRoad(Math.min(q.xs, PLAZA_X));
@@ -161,13 +191,13 @@ export const DESERT_MAP = (() => {
   return {
     x0: DX0, x1: DX1, z0: -DZ, z1: DZ, pw: PW, highway,
     rest: { x: REST.x, z: REST.z + 46, name: 'DESERT STOP', sub: 'FUEL · REST AREA' },
-    camp: { x: CAMP.x, z: CAMP.z, name: 'DESERT CAMP OASIS', sub: 'MAJLIS TENT · BONFIRE · PALMS' },
+    camp: { x: CAMP.x, z: CAMP.z, name: 'AL BADAYER DESERT CAMP', sub: 'MAJLIS · BONFIRE · BBQ · PARKING' },
     plaza: { x: PLAZA_X, z: zc(PLAZA_X), r: PLAZA_R },
     dunes: [
       { x: 2650, z: -560, name: 'GULF SAND DUNES', sub: 'DUNE BASHING ZONE' },
       { x: 1950, z: 820, name: 'SAND DUNES', sub: 'WIND-SWEPT CRESTS' },
     ],
-    pin: { x: 1500, z: zc(1500) - 30, name: 'DESERT HIGHWAY', sub: '4 LANES · 3.2 KM · SAND DUNES' },
+    pin: { x: 1500, z: zc(1500) - 30, name: 'DESERT HIGHWAY', sub: '4 LANES · HAJWALA · 3.2 KM' },
     signs: [
       sgn(700, 'DUNES 2 KM', 'GULF DESERT'),
       sgn(1020, 'REST STOP 500 M', 'FUEL · FOOD'),

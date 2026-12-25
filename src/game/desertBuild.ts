@@ -8,8 +8,8 @@ import { makePalms, type PalmSpot } from './palms';
 import { Merge, type V3 } from './desertCamps';
 import { DesertTerrain } from './desertTerrain';
 import {
-  DX1, DZ, PW, MED, LANE_W, HWY_X0, PLAZA_X, PLAZA_R, REST, CAMP, zc, zcd, yRoad, hwyQ, restLocal, restWorld, sdBox,
-  terrainH, pavedDist, desertGroundH, sstep, DESERT_MAP,
+  DX1, DZ, PW, pwAt, MED, LANE_W, HWY_X0, PLAZA_X, PLAZA_R, REST, CAMP, zc, zcd, yRoad, hwyQ, restLocal, restWorld, sdBox,
+  terrainH, pavedDist, desertGroundH, sstep, DESERT_MAP, CAMP_L, campBlocked,
 } from './desertCore';
 
 /**
@@ -92,10 +92,11 @@ export function buildDesert(
   /* ------------------------------------------------------------------ asphalt + markings */
   const roadTex = opts.roadTex.clone(); roadTex.needsUpdate = true;
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, color: 0xcfc6bb, roughness: 0.93, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const strip = (l0: number, l1: number, yOff: number, i0 = 0, i1 = F.length - 1, withUv = false): THREE.BufferGeometry => {
+  type Lat = number | ((f: Frame) => number);
+  const strip = (l0f: Lat, l1f: Lat, yOff: number, i0 = 0, i1 = F.length - 1, withUv = false): THREE.BufferGeometry => {
     const n = i1 - i0 + 1, pos = new Float32Array(n * 6), uv = new Float32Array(n * 4), idx: number[] = [];
     for (let k = 0; k < n; k++) {
-      const f = F[i0 + k];
+      const f = F[i0 + k], l0 = typeof l0f === 'function' ? l0f(f) : l0f, l1 = typeof l1f === 'function' ? l1f(f) : l1f;
       pos.set([f.x + f.nx * l0, f.y + yOff, f.z + f.nz * l0, f.x + f.nx * l1, f.y + yOff, f.z + f.nz * l1], k * 6);
       if (withUv) uv.set([l0 / 100 + 0.5, f.s / 100, l1 / 100 + 0.5, f.s / 100], k * 4);
       if (k < n - 1) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } // CCW seen from above
@@ -107,7 +108,7 @@ export function buildDesert(
     return g;
   };
   {
-    const m = new THREE.Mesh(strip(-PW, PW, 0, 0, F.length - 1, true), roadMat);
+    const m = new THREE.Mesh(strip((f) => -pwAt(f.xs!), (f) => pwAt(f.xs!), 0, 0, F.length - 1, true), roadMat);
     m.receiveShadow = true; group.add(m);
     // turn-around plaza at the end of the highway
     const zp = zc(PLAZA_X), pg = new THREE.CircleGeometry(PLAZA_R, 48); pg.rotateX(-Math.PI / 2); pg.translate(PLAZA_X, yRoad(PLAZA_X) + 0.012, zp);
@@ -121,6 +122,8 @@ export function buildDesert(
     // double yellow centre lines (painted median), solid white edge lines
     for (const sd of [-1, 1]) yg.push(strip(sd * 0.5 - 0.09, sd * 0.5 + 0.09, 0.02));
     for (const sd of [-1, 1]) wg.push(strip(sd * (MED + LANE_W * 2) - 0.1, sd * (MED + LANE_W * 2) + 0.1, 0.02));
+    // outer edge of the wide paved run-off shoulder (Hajwala drift lanes) - starts once the shoulder has widened
+    for (const sd of [-1, 1]) wg.push(strip((f) => sd * (pwAt(f.xs!) - 0.7) - 0.07, (f) => sd * (pwAt(f.xs!) - 0.7) + 0.07, 0.02, idxOf(600), F.length - 1));
     // dashed white lane separators (3 m dash / 9 m gap)
     const at = (s: number): Frame => { // lookup by arc length
       let lo = 0, hi = F.length - 1;
@@ -169,12 +172,12 @@ export function buildDesert(
     let k = 0;
     for (let i = 0; i < LAMP_N; i++)
       for (const side of [1, -1]) {
-        const xs = LAMP_X0 + i * LAMP_DX, f = frameAt(xs), lat = side * (PW + 1.6);
+        const xs = LAMP_X0 + i * LAMP_DX, f = frameAt(xs), lat = side * (pwAt(xs) + 1.6);
         const th = Math.atan2(-f.nz, f.nx) + (side > 0 ? 0 : Math.PI);
         const px = f.x + f.nx * lat, pz = f.z + f.nz * lat, py = yRoad(xs);
         q.setFromEuler(e.set(0, th, 0));
         mt.compose(pv.set(px, py, pz), q, sc); poles.setMatrixAt(k, mt); heads.setMatrixAt(k, mt);
-        const hl = side * (PW + 1.6 - 5.3), hx = f.x + f.nx * hl, hz = f.z + f.nz * hl;
+        const hl = side * (pwAt(xs) + 1.6 - 5.3), hx = f.x + f.nx * hl, hz = f.z + f.nz * hl;
         lampHeadPos.push([px, pz, xs]);
         glowPos.set([hx, py + 11.2, hz], k * 3);
         mt.compose(pv.set(hx, py + 0.06, hz), new THREE.Quaternion(), sc.set(30, 1, 30)); pools.setMatrixAt(k, mt); sc.set(1, 1, 1);
@@ -206,7 +209,7 @@ export function buildDesert(
   };
   {
     for (const sg of DESERT_MAP.signs) {
-      const f = frameAt(sg.xs), th = Math.atan2(-f.nz, f.nx), lat = PW + 5, bx = f.x + f.nx * lat, bz = f.z + f.nz * lat, y = yRoad(sg.xs) - 0.1;
+      const f = frameAt(sg.xs), th = Math.atan2(-f.nz, f.nx), lat = pwAt(sg.xs) + 5, bx = f.x + f.nx * lat, bz = f.z + f.nz * lat, y = yRoad(sg.xs) - 0.1;
       const g = new THREE.Group(); g.position.set(bx, y, bz); g.rotation.y = th;
       const sign = mkSign(roadSignTex(sg.text, sg.sub, sg.text === 'DESERT CAMP'), 6.4, 2.4); sign.position.set(0, 4.3, 0); sign.castShadow = true; g.add(sign);
       for (const px of [-2.4, 2.4]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 5.4, 6), grayMat); p.position.set(px, 2.7, -0.02); g.add(p); }
@@ -216,18 +219,18 @@ export function buildDesert(
     // overhead gantry across all four lanes at the desert gate
     const xs = 640, f = frameAt(xs), th = Math.atan2(-f.nz, f.nx), g = new THREE.Group();
     g.position.set(f.x, yRoad(xs) - 0.05, f.z); g.rotation.y = th;
-    const span = (PW + 2.2) * 2;
-    for (const px of [-(PW + 2.2), PW + 2.2]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 8.6, 0.7), grayMat); p.position.set(px, 4.3, 0); p.castShadow = true; g.add(p); }
+    const GW = pwAt(xs) + 2.2, span = GW * 2;
+    for (const px of [-GW, GW]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 8.6, 0.7), grayMat); p.position.set(px, 4.3, 0); p.castShadow = true; g.add(p); }
     const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 0.8, 0.9), grayMat); beam.position.set(0, 8.3, 0); g.add(beam);
     const tex1 = roadSignTex('DESERT HIGHWAY', 'GULF DESERT · DUNES · CAMP'), tex2 = roadSignTex('DUNES 2 KM', 'SAND DUNES · DESERT CAMP');
     for (const [px, tx] of [[-5.6, tex1], [5.6, tex2]] as [number, THREE.Texture][]) { const s = mkSign(tx, 9.6, 3.2); s.position.set(px, 6.5, 0.55); g.add(s); }
     group.add(g);
-    for (const sd of [-1, 1]) { const lat = sd * (PW + 2.2); circle(f.x + f.nx * lat, f.z + f.nz * lat, 0.5); }
+    for (const sd of [-1, 1]) { const lat = sd * GW; circle(f.x + f.nx * lat, f.z + f.nz * lat, 0.5); }
   }
 
   /* ------------------------------------------------------------------ sand-drift shoulder barriers (concrete jersey walls half-buried by drifts) */
   const BAR_WIN: [number, number][] = [[650, 900], [1060, 1320], [1700, 1980], [2300, 2520], [2570, 2900], [3000, 3190]];
-  const BAR_LAT = PW + 1.0;
+  const barLat = (xs: number) => pwAt(xs) + 1.0;
   {
     const conc = new THREE.MeshStandardMaterial({ color: 0xd9d2c4, roughness: 0.95, flatShading: true, side: THREE.DoubleSide });
     const sandMat = new THREE.MeshStandardMaterial({ color: 0xe2a868, roughness: 1, flatShading: false, side: THREE.DoubleSide, normalMap: terrain.material.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -240,7 +243,7 @@ export function buildDesert(
         const a = F[i], b = F[i + 1];
         for (let p = 0; p < pr.length - 1; p++) {
           const mk = (f: Frame, o: number, h: number, jit: number): V3 => {
-            const lat = side * BAR_LAT + side * o;
+            const lat = side * barLat(f.xs!) + side * o;
             return [f.x + f.nx * lat, f.y - 0.02 + h * jit, f.z + f.nz * lat];
           };
           const amp = (f: Frame) => (mode === 'sand' ? 0.3 + 0.9 * vnoise(f.s * 0.045, side * 3.1) : 1);
@@ -266,7 +269,7 @@ export function buildDesert(
     // cat-eye reflector studs on top of the barriers: amber, 12 m apart
     const refl = new THREE.MeshBasicMaterial({ color: 0xffc040 }), rg: THREE.BufferGeometry[] = [];
     for (const [xa, xb] of BAR_WIN) for (let xs = xa + 4; xs < xb; xs += 12) for (const side of [1, -1]) {
-      const f = frameAt(xs), lat = side * (BAR_LAT - side * 0.0);
+      const f = frameAt(xs), lat = side * barLat(xs);
       const b = new THREE.BoxGeometry(0.3, 0.1, 0.16); b.rotateY(Math.atan2(-f.nz, f.nx)); b.translate(f.x + f.nx * lat, f.y + 0.88, f.z + f.nz * lat); rg.push(b);
     }
     group.add(new THREE.Mesh(mergeGeometries(rg.map((g) => { const t = g.toNonIndexed(); for (const n of Object.keys(t.attributes)) if (n !== 'position') t.deleteAttribute(n); return t; }), false)!, refl));
@@ -289,7 +292,7 @@ export function buildDesert(
         // jersey barriers
         for (const [xa, xb] of BAR_WIN) {
           const dx = Math.max(xa - q.xs, q.xs - xb, 0);
-          if (dx < 6) d = Math.min(d, Math.hypot(dx, al - BAR_LAT) - 0.42);
+          if (dx < 6) d = Math.min(d, Math.hypot(dx, al - barLat(q.xs)) - 0.42);
         }
       }
       for (const st of statics) {
@@ -389,14 +392,31 @@ export function buildDesert(
     const water = new THREE.Mesh(new THREE.CircleGeometry(13, 40), new THREE.MeshStandardMaterial({ color: 0x2aa8b8, transparent: true, opacity: 0.9, roughness: 0.08, metalness: 0.15 }));
     water.rotation.x = -Math.PI / 2; water.position.set(CAMP.pond.x, CAMP.y - 0.24, CAMP.pond.z); water.renderOrder = 1; group.add(water);
     const spots: PalmSpot[] = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + rng() * 0.3, r = 12 + rng() * 7, x = CAMP.pond.x + Math.cos(a) * r, z = CAMP.pond.z + Math.sin(a) * r;
+    const addPalm = (lx: number, lz: number, sc: number) => { const x = CAMP.x + lx, z = CAMP.z + lz; spots.push({ x, z, s: sc, yaw: rng() * 6.28, y: terrainH(x, z) }); };
+    // pond palms (skipping anything that would stand in the camp)
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + rng() * 0.3, r = 11 + rng() * 6, x = CAMP.pond.x + Math.cos(a) * r, z = CAMP.pond.z + Math.sin(a) * r;
+      if (campBlocked(x - CAMP.x, z - CAMP.z)) continue;
       spots.push({ x, z, s: 0.75 + rng() * 0.5, yaw: rng() * 6.28, y: terrainH(x, z) });
     }
-    for (let i = 0; i < 7; i++) { const a = rng() * 6.28, r = 26 + rng() * 14, x = CAMP.x + Math.cos(a) * r, z = CAMP.z + Math.sin(a) * r; spots.push({ x, z, s: 0.7 + rng() * 0.4, yaw: rng() * 6.28, y: terrainH(x, z) }); }
+    // camp palms: a loose ring at the edge of the compound + clusters near the Majlis
+    for (let i = 0, n = 0; i < 160 && n < 26; i++) {
+      const a = rng() * 6.283, r = 30 + rng() * 22, lx = Math.cos(a) * r, lz = Math.sin(a) * r;
+      if (campBlocked(lx, lz)) continue;
+      addPalm(lx, lz, 0.7 + rng() * 0.5); n++;
+    }
     makePalms(group, spots);
-    const cs = Math.cos(CAMP.yaw), sn = Math.sin(CAMP.yaw), W = (lx: number, lz: number): [number, number] => [CAMP.x + lx * cs + lz * sn, CAMP.z - lx * sn + lz * cs];
-    for (const [lx, lz, r] of [[0, -7.2, 3.6], [-11.5, -3.5, 2.9], [11.5, -5.5, 2.9], [0, 0, 1.1]] as number[][]) { const [wx, wz] = W(lx, lz); statics.push({ cx: wx, cz: wz, R: r + 8, sd: (px, pz) => Math.hypot(px - wx, pz - wz) - r }); }
+    // collision: bonfire ring, BBQ station, Majlis back wall + poles, picnic tables, barrels, perimeter torches
+    const sc = (lx: number, lz: number, r: number) => { const wx = CAMP.x + lx, wz = CAMP.z + lz; statics.push({ cx: wx, cz: wz, R: r + 8, sd: (px, pz) => Math.hypot(px - wx, pz - wz) - r }); };
+    const sb = (lx: number, lz: number, hx: number, hz: number) => { const wx = CAMP.x + lx, wz = CAMP.z + lz; statics.push({ cx: wx, cz: wz, R: Math.hypot(hx, hz) + 8, sd: (px, pz) => sdBox(px, pz, wx, wz, hx, hz) }); };
+    const L = CAMP_L;
+    sc(L.fire.x, L.fire.z, L.fire.r);
+    sb(L.bbq.x, L.bbq.z, 1.0, L.bbq.len / 2 + 0.2);
+    sb(L.majlis.x, L.majlis.z + L.majlis.d / 2, L.majlis.w / 2, 0.35); // back wall
+    for (let i = 0; i <= 6; i++) sc(L.majlis.x - L.majlis.w / 2 + i * (L.majlis.w / 6), L.majlis.z - L.majlis.d / 2, 0.15); // front poles
+    for (const [tx, tz] of L.tables) sb(tx, tz, 1.3, 1.6);
+    for (const [tx, tz] of L.torches) sc(tx, tz, 0.2);
+    for (const x of [-2.6, 2.6]) sc(L.sign.x + x, L.sign.z, 0.15);
   }
 
   /* ------------------------------------------------------------------ vegetation: ghaf trees + desert scrub (InstancedMesh, one per 400 m cell) */
@@ -423,7 +443,7 @@ export function buildDesert(
     const cellOf = (x: number, z: number) => { const k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL); let c = cells.get(k); if (!c) cells.set(k, (c = { g: [], s: [] })); return c; };
     const ok = (x: number, z: number, minD: number, maxSlope: number): number => {
       if (pavedDist(x, z) < minD) return -1;
-      if (Math.hypot(x - CAMP.x, z - CAMP.z) < 30) return -1;
+      if (Math.hypot(x - CAMP.x, z - CAMP.z) < 75) return -1;
       const h = terrainH(x, z), sl = Math.max(Math.abs(terrainH(x + 2, z) - h), Math.abs(terrainH(x, z + 2) - h)) / 2;
       return sl > maxSlope ? -1 : h;
     };

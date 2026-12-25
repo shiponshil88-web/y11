@@ -30,7 +30,7 @@ import { CARS, garage, topKmh, type CarId } from './garage';
 import type { DealerZone } from './dealership';
 import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
-import { SkidMarks, TireSmoke } from './effects';
+import { SkidMarks, TireSmoke, SKID_Y } from './effects';
 import { musicPlayer } from './music';
 import { DesertCamps, MAX_DESERT_CAMPS } from './desertCamps';
 import { SandFx } from './sandFx';
@@ -298,8 +298,8 @@ function boot(host: HTMLElement): () => void {
   const cave = city.cave; // Bonnie's Puh
   cave.attach(walker.human, camera);
   // drift effects: 300-quad ring buffer of skid marks + pooled tyre smoke
-  const skids = new SkidMarks(scene, 300);
-  const smoke = new TireSmoke(scene, 220);
+  const skids = new SkidMarks(scene, 640);
+  const smoke = new TireSmoke(scene, 480);
   const dust = new TireSmoke(scene, 320, true); // soft brown dust behind the tyres on dirt trails / forest floor
   const spray = new TireSmoke(scene, 260, false, true); // white water spray kicked up when the wheels plough through a river crossing
   const camps = new Camps(scene, city.groundH); // player campsites (G): tent + fire ring + BBQ, max 3
@@ -354,7 +354,7 @@ function boot(host: HTMLElement): () => void {
     const dom = u < 0.5 ? n0 : n1;
     ENV.phase = n0 === 'night' && n1 === 'day' && u > 0.1 && u < 0.9 ? 'dawn' : dom;
   }
-  const time = { t: 9 * HOUR };
+  const time = { t: 9 * HOUR }; // overwritten from the wall clock every frame (updateTime)
   let moonDay = 0; // in-game days elapsed: drives the moon phase (8-day cycle)
   const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), sunLight = new THREE.Vector3();
   // fixed moon over the ocean (west, ~22 deg up); it also acts as the night-time light direction
@@ -471,7 +471,7 @@ function boot(host: HTMLElement): () => void {
     if (inDesert(walker.x, walker.z)) { // GULF DESERT CAMP: Majlis tent + bonfire + carpets + BBQ
       const nd = dcamps.nearest(walker.x, walker.z, CAMP_NEAR);
       if (nd >= 0) { dcamps.remove(nd); sfx(audio, 'clink'); toast(`DESERT CAMP PACKED UP · ${dcamps.list.length} / ${MAX_DESERT_CAMPS} DESERT CAMPS`); return; }
-      if (dcamps.nearMain(walker.x, walker.z, 20)) { toast('MAIN DESERT CAMP OASIS · THE BONFIRE IS ALWAYS LIT · PITCH YOUR OWN CAMP ANYWHERE ELSE ON THE DUNES'); return; }
+      if (dcamps.nearMain(walker.x, walker.z, 58)) { toast('AL BADAYER DESERT CAMP · THE BONFIRE IS ALWAYS LIT · PITCH YOUR OWN CAMP ANYWHERE ELSE ON THE DUNES'); return; }
       if (pavedDist(walker.x, walker.z) < 2.5) { toast('PITCH YOUR CAMP ON THE SAND · NOT ON THE TARMAC'); return; }
       if (dcamps.list.length >= MAX_DESERT_CAMPS) { toast(`${MAX_DESERT_CAMPS} / ${MAX_DESERT_CAMPS} DESERT CAMPS · WALK TO A CAMP AND PRESS [G] TO PACK IT UP`); return; }
       const yw = walker.fpv ? walker.camYaw : walker.yaw;
@@ -581,10 +581,16 @@ function boot(host: HTMLElement): () => void {
 
   /* ------------------------------------------------------------------ per-frame: time / environment */
   function updateTime(dt: number) {
-    // strictly natural: 3,600 s of real time = one 24 h in-game day (no skipping)
-    time.t += dt / CYCLE_SECONDS;
-    if (time.t > 1) { time.t -= 1; moonDay++; }
+    // REAL-TIME WALL-CLOCK SYNC: derived from Date.now() every frame (never from the frame delta), so it keeps advancing while the tab is hidden.
+    // 1 IRL hour = one full 24 h in-game day; every IRL hour starts at a different time of day via the hourly offset (hours * 3.5) % 24.
+    void dt;
+    const now = new Date();
+    const intoHour = (now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000) / CYCLE_SECONDS;
+    const offsetH = (now.getHours() * 3.5) % 24;
+    time.t = mod(intoHour + offsetH * HOUR, 1);
+    moonDay = Math.floor(Date.now() / (CYCLE_SECONDS * 1000));
   }
+  updateTime(0); // start on the wall-clock time immediately
   const yellowBase = new THREE.Color(0xf5c518);
   const HAZE = new THREE.Color(1.0, 0.8, 0.58), hazeTmp = new THREE.Color();
   let campClock = performance.now();
@@ -917,9 +923,11 @@ function boot(host: HTMLElement): () => void {
     for (let w = 0; w < 2; w++) {
       const lx = REAR_X[w];
       const wx = S.x + lx * cs + REAR_Z * sn, wz = S.z - lx * sn + REAR_Z * cs;
-      if (driftAmt > 0.12 && Math.abs(city.groundH(wx, wz)) < 0.02) { // only on flat asphalt / sand, never up on a kerb or the pier
-        skids.trail(w, wx, wz, driftAmt);
-        smoke.emit(w, dt, wx, wz, S.vx, S.vz, driftAmt);
+      // HAJWALA: the desert highway counts as asphalt too (its grade is not 0, so test the paved distance there) - marks follow the road grade
+      const gh = city.groundH(wx, wz), onDesertRoad = wx > DX0 + 2 && pavedDist(wx, wz) < -0.2;
+      if (driftAmt > 0.12 && (onDesertRoad || Math.abs(gh) < 0.02)) { // only on flat asphalt / sand, never up on a kerb or the pier
+        skids.trail(w, wx, wz, driftAmt, onDesertRoad ? gh + 0.035 : SKID_Y); // roadY + 0.02 above the 0.015 asphalt offset
+        smoke.emit(w, dt, wx, wz, S.vx, S.vz, onDesertRoad ? Math.min(1, driftAmt * 1.15) : driftAmt, onDesertRoad ? gh : 0, onDesertRoad ? 1.7 : 1);
       } else skids.release(w);
     }
     // brown dust kicked up behind the rear tyres on dirt trails, gravel and the forest floor
@@ -1405,7 +1413,7 @@ function boot(host: HTMLElement): () => void {
   }
 
   const desertWhere = (x: number, z: number) =>
-    inRestStop(x, z) ? 'DESERT STOP' : Math.hypot(x - CAMP.x, z - CAMP.z) < 75 ? 'DESERT CAMP OASIS' : pavedDist(x, z) < 1 ? 'DESERT HIGHWAY' : x < DX0 + 60 ? 'DESERT GATE' : 'GULF SAND DUNES';
+    inRestStop(x, z) ? 'DESERT STOP' : Math.hypot(x - CAMP.x, z - CAMP.z) < 100 ? 'AL BADAYER DESERT CAMP' : pavedDist(x, z) < 1 ? 'DESERT HIGHWAY' : x < DX0 + 60 ? 'DESERT GATE' : 'GULF SAND DUNES';
   let hudT = 0;
   let gaugeShown = true, locText = '—', promptOn = false, fuelShown = false, refShown = false;
   const promptEl = $('enterPrompt');
@@ -1634,7 +1642,7 @@ function boot(host: HTMLElement): () => void {
     } else if (S.mode === 'play' && S.onFoot && inDesert(walker.x, walker.z)) {
       const G = '<b style="color:#fb923c">[G]</b>', nd = dcamps.nearest(walker.x, walker.z, CAMP_NEAR);
       if (nd >= 0) { key = 'dpk' + dcamps.list.length; html = `Press ${G} to Pack Up Desert Camp · <b style="color:#fcd34d">${dcamps.list.length}/${MAX_DESERT_CAMPS}</b>`; }
-      else if (dcamps.nearMain(walker.x, walker.z, 20)) { key = 'dmain'; html = 'DESERT CAMP OASIS · <b style="color:#fcd34d">warm up by the bonfire</b>'; }
+      else if (dcamps.nearMain(walker.x, walker.z, 58)) { key = 'dmain'; html = 'AL BADAYER DESERT CAMP · <b style="color:#fcd34d">warm up by the bonfire</b>'; }
       else if (dcamps.list.length >= MAX_DESERT_CAMPS) { key = 'dfull'; html = `${MAX_DESERT_CAMPS}/${MAX_DESERT_CAMPS} desert camps · walk to a camp &amp; press ${G} to pack it up`; }
       else { key = 'dcmp'; html = `Press ${G} to Set Up Gulf Desert Camp`; }
       edge = 'rgba(251,146,60,.7)'; glow = 'rgba(249,115,22,.38)';

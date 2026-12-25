@@ -641,7 +641,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-200" />SUSPENSION BRIDGE · CONNECTOR HWY</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-800" />PINE FOREST · FOREST HIGHWAY</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-300" />DESERT HIGHWAY · SAND DUNES</span>
-          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-orange-500" />DESERT CAMP OASIS · DESERT STOP</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-orange-500" />AL BADAYER DESERT CAMP · DESERT STOP</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-pink-400" />BONNIE'S PUH · BEACH CRYSTAL CAVE</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />APEX MOTORS DEALERSHIP</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-teal-400" />VILLA · AVAILABLE (400 CC)</span>
@@ -895,7 +895,7 @@ export default function App() {
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
           C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
           <span className="text-amber-300">PINE FOREST OFF-ROAD: 6 open guardrail gaps lead onto 2 dirt trails &amp; the mountain switchbacks · step out (F) anywhere in the forest, trails or mountains and press G to pitch camp &amp; light a fire (3 camps max · G near a camp packs it up)</span><br />
-          <span className="text-orange-300">GULF DESERT: the DESERT HIGHWAY leaves the east end of the central avenue · 4 lanes, amber streetlamps, DESERT STOP fuel &amp; rest · leave the tarmac to dune-bash &amp; drift (golden sand plumes) · step out (F) anywhere on the dunes and press G to set up a Gulf Desert Camp (3 max) · the MAIN DESERT CAMP OASIS lies in a dune valley south of the highway</span><br />
+          <span className="text-orange-300">GULF DESERT: the DESERT HIGHWAY leaves the east end of the central avenue · 4 lanes, amber streetlamps, DESERT STOP fuel &amp; rest · leave the tarmac to dune-bash &amp; drift (golden sand plumes) · step out (F) anywhere on the dunes and press G to set up a Gulf Desert Camp (3 max) · hold SPACE to throw long HAJWALA drifts across the 32 m wide highway (skid marks + tyre smoke) · AL BADAYER DESERT CAMP (Majlis tent, bonfire, BBQ, 4x4 parking) lies in a dune valley just south of the highway</span><br />
           Drive west to the open sunset beach &amp; pier · take the CONNECTOR HIGHWAY (2nd ST, west) over the SUSPENSION BRIDGE to the PINE FOREST HIGHWAY · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
           On foot: WASD walk · SHIFT sprint · SPACE jump · drag mouse / Q E orbit · C 1st-person<br />

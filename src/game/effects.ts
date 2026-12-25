@@ -10,7 +10,7 @@ import * as THREE from 'three';
 export const SKID_Y = 0.015;
 
 /* ------------------------------------------------------------------ skid marks */
-interface Trail { ok: boolean; x: number; z: number; lx: number; lz: number; rx: number; rz: number; a: number; acc: number }
+interface Trail { ok: boolean; y: number; x: number; z: number; lx: number; lz: number; rx: number; rz: number; a: number; acc: number }
 
 export class SkidMarks {
   readonly mesh: THREE.Mesh;
@@ -53,16 +53,16 @@ export class SkidMarks {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 4;
     scene.add(this.mesh);
-    for (let i = 0; i < 2; i++) this.trails.push({ ok: false, x: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, a: 0, acc: 0 });
+    for (let i = 0; i < 2; i++) this.trails.push({ ok: false, y: 0, x: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, a: 0, acc: 0 });
   }
 
   /** call every frame the wheel is skidding; quads are only emitted every STEP metres */
-  trail(wheel: number, x: number, z: number, intensity: number) {
+  trail(wheel: number, x: number, z: number, intensity: number, y = SKID_Y) {
     const t = this.trails[wheel];
     const a = 0.6 + 0.35 * Math.min(1, Math.max(0, intensity));
-    if (!t.ok) { t.ok = true; t.x = x; t.z = z; t.a = 0; t.acc = 0; t.lx = t.rx = NaN; return; }
+    if (!t.ok) { t.ok = true; t.x = x; t.z = z; t.y = y; t.a = 0; t.acc = 0; t.lx = t.rx = NaN; return; }
     const dx = x - t.x, dz = z - t.z, d = Math.hypot(dx, dz);
-    if (d > 6) { t.x = x; t.z = z; t.lx = NaN; t.a = 0; return; } // teleported / reset
+    if (d > 6) { t.x = x; t.z = z; t.y = y; t.lx = NaN; t.a = 0; return; } // teleported / reset
     if (d < this.STEP) return;
     const nx = -dz / d * this.WIDTH * 0.5, nz = dx / d * this.WIDTH * 0.5; // perpendicular half-width
     // the quad starts exactly where the previous one ended, so the trail is seamless through corners
@@ -75,14 +75,15 @@ export class SkidMarks {
     this.live = Math.min(this.N, this.live + 1);
     const o = s * 12;
     const p = this.pos;
-    p[o] = l0x; p[o + 1] = SKID_Y; p[o + 2] = l0z;
-    p[o + 3] = r0x; p[o + 4] = SKID_Y; p[o + 5] = r0z;
-    p[o + 6] = l1x; p[o + 7] = SKID_Y; p[o + 8] = l1z;
-    p[o + 9] = r1x; p[o + 10] = SKID_Y; p[o + 11] = r1z;
+    const y0 = t.y; // per-vertex height: the decal follows the highway grade (roadY + 0.02)
+    p[o] = l0x; p[o + 1] = y0; p[o + 2] = l0z;
+    p[o + 3] = r0x; p[o + 4] = y0; p[o + 5] = r0z;
+    p[o + 6] = l1x; p[o + 7] = y; p[o + 8] = l1z;
+    p[o + 9] = r1x; p[o + 10] = y; p[o + 11] = r1z;
     this.baseA[s * 4] = this.baseA[s * 4 + 1] = t.a; // soft fade-in at the start of a trail
     this.baseA[s * 4 + 2] = this.baseA[s * 4 + 3] = a;
     this.birth[s] = this.clock;
-    t.lx = l1x; t.lz = l1z; t.rx = r1x; t.rz = r1z; t.x = x; t.z = z; t.a = a;
+    t.lx = l1x; t.lz = l1z; t.rx = r1x; t.rz = r1z; t.x = x; t.z = z; t.y = y; t.a = a;
     this.posAttr.needsUpdate = true;
     this.paint(s);
   }
@@ -211,8 +212,8 @@ export class TireSmoke {
   setLight(day: number) { const v = 0.2 + 0.58 * day; if (this.spray) this.tint.setRGB(v * 1.18, v * 1.26, v * 1.34); else if (this.dust) this.tint.setRGB(v * 0.92, v * 0.72, v * 0.5); else this.tint.setRGB(v, v, v * 1.03); }
 
   /** emit puffs from one rear tyre; `rate` in particles / second */
-  emit(wheel: number, dt: number, x: number, z: number, carVx: number, carVz: number, strength: number, y = 0) {
-    this.acc[wheel] += dt * (this.spray ? 16 + 70 * strength : this.dust ? 7 + 30 * strength : 14 + 46 * strength);
+  emit(wheel: number, dt: number, x: number, z: number, carVx: number, carVz: number, strength: number, y = 0, boost = 1) {
+    this.acc[wheel] += dt * (this.spray ? 16 + 70 * strength : this.dust ? 7 + 30 * strength : (14 + 46 * strength) * boost);
     while (this.acc[wheel] >= 1) {
       this.acc[wheel] -= 1;
       const i = this.head;
@@ -235,8 +236,8 @@ export class TireSmoke {
       this.vy[i] = (halo ? 0.4 : 0.55) + r() * 0.95;
       this.age[i] = 0; this.life[i] = (halo ? 1.5 : 1.0) + r() * 1.1;
       this.s0[i] = (halo ? 1.1 : 0.6) + r() * 0.5;
-      this.s1[i] = ((this.dust ? 3.0 : 2.2) + r() * 1.4 + strength * 1.2) * (halo ? 1.5 : 1.0); // dynamic expansion
-      this.a0[i] = (this.dust ? 0.12 + 0.24 * strength : 0.18 + 0.3 * strength) * (halo ? 0.55 : 1.0);
+      this.s1[i] = ((this.dust ? 3.0 : 2.2) + r() * 1.4 + strength * 1.2) * (halo ? 1.5 : 1.0) * (0.8 + 0.3 * boost); // dynamic expansion
+      this.a0[i] = (this.dust ? 0.12 + 0.24 * strength : (0.18 + 0.3 * strength) * Math.min(1.35, 0.85 + 0.3 * boost)) * (halo ? 0.55 : 1.0);
       this.rot[i] = r() * 6.283; this.rotV[i] = (r() - 0.5) * 0.9;
     }
   }
