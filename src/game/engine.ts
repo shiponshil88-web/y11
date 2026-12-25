@@ -32,7 +32,6 @@ import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
 import { SkidMarks, TireSmoke } from './effects';
 import { musicPlayer } from './music';
-import { moonTex } from './beach';
 import { economy } from './economy';
 
 const CAR_R = 1.05;
@@ -88,7 +87,7 @@ function boot(host: HTMLElement): () => void {
   composer.addPass(new RenderPass(scene, camera));
   // selective bloom: only HDR energy above the 0.92 luminance threshold glows (sun glints, headlights, city lights)
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.5, 0.92);
-  bloom.strength = 0.34;
+  bloom.strength = 0.42;
   bloom.threshold = 0.92;
   bloom.radius = 0.5;
   composer.addPass(bloom);
@@ -109,57 +108,149 @@ function boot(host: HTMLElement): () => void {
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
 
-  /* ------------------------------------------------------------------ sky dome + stars */
+  /* ------------------------------------------------------------------ sky dome: FBM clouds, solar disc + Mie halo, starfield, phased moon */
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       top: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
       sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, sunGlow: { value: 0 },
+      moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonPhase: { value: 0.2 }, star: { value: 0 }, uTime: { value: 0 },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `
-      uniform vec3 top; uniform vec3 hor; uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunGlow; varying vec3 vDir;
+      uniform vec3 top; uniform vec3 hor; uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunGlow;
+      uniform vec3 moonDir; uniform float moonPhase; uniform float star; uniform float uTime;
+      varying vec3 vDir;
+      float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float hash31(vec3 p){ p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
+      vec3 hash33(vec3 p){ return vec3(hash31(p), hash31(p + 17.3), hash31(p + 41.7)); }
+      float vnoise(vec2 p){
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      const mat2 ROT = mat2(0.80, 0.60, -0.60, 0.80);
+      float fbm4(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = ROT * p * 2.03 + 3.7; a *= 0.5; } return s; }
+      float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = ROT * p * 2.07 + 1.3; a *= 0.5; } return s; }
+      float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / (12.566 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
+
+      // twinkling stars: one jittered point per 3D cell, two density layers
+      float starLayer(vec3 d, float scale, float size, float seed){
+        vec3 p = d * scale, id = floor(p), f = fract(p);
+        vec3 h = hash33(id + seed);
+        if (h.x < 0.72) return 0.0;
+        vec3 c = 0.2 + 0.6 * hash33(id + seed + 9.1);
+        float r = length(f - c);
+        float tw = 0.65 + 0.35 * sin(uTime * (1.5 + h.y * 4.5) + h.z * 60.0);
+        float core = 1.0 - smoothstep(size * 0.15, size, r);
+        return core * tw * (0.35 + 0.65 * h.y);
+      }
+
       void main(){
         vec3 d = normalize(vDir);
+        float e = sunDir.y;
         float h = clamp(d.y, 0.0, 1.0);
         vec3 c = mix(hor, top, pow(h, 0.55));
         c = mix(c, hor, exp(-h * 16.0) * 0.55);
+
+        float wN = 1.0 - smoothstep(-0.30, -0.02, e);   // night
+        float wD = smoothstep(0.08, 0.38, e);            // day
+        float wS = max(0.0, 1.0 - wN - wD);              // golden hour / dusk
         float s = max(dot(d, normalize(sunDir)), 0.0);
+        float sunUp = smoothstep(-0.10, 0.06, e);
+
+        // atmospheric scattering: Rayleigh-ish horizon reddening + Mie forward-scatter halo around the sun
         c += sunCol * (pow(s, 5.0) * 0.30 + pow(s, 40.0) * 0.55) * sunGlow;
+        float mie = hg(s, 0.78) * 0.16;
+        c += sunCol * mie * (0.35 + sunGlow * 0.9) * sunUp;
+        c = mix(c, vec3(1.0, 0.42, 0.22) * (0.55 + 0.45 * pow(s, 3.0)), pow(s, 4.0) * wS * 0.35 * (1.0 - h));
+
+        // ---------- clouds (two drifting FBM layers, self-shaded toward the light source)
+        float above = smoothstep(0.012, 0.20, d.y);
+        float cloudAlpha = 0.0;
+        if (above > 0.0) {
+          vec2 uv = d.xz / (d.y * 0.85 + 0.17);
+          vec2 wind = vec2(uTime * 0.0125, uTime * 0.0048);
+          vec2 p1 = uv * 0.52 + wind;
+          float n1 = fbm4(p1);
+          float dens1 = smoothstep(0.47, 0.78, n1);
+          vec2 ld = mix(normalize(sunDir.xz + 1e-4), normalize(moonDir.xz + 1e-4), wN);
+          float nS = fbm3(p1 + ld * 0.09);
+          float lit = clamp(0.58 + (n1 - nS) * 3.4, 0.0, 1.0);
+          vec2 p2 = vec2(uv.x * 0.22 + uv.y * 0.07, uv.y * 1.15) * 0.9 + wind * 1.9 + vec2(11.3, 4.1);
+          float n2 = fbm3(p2);
+          float dens2 = smoothstep(0.50, 0.86, n2) * 0.42;
+          float dens = clamp(dens1 + dens2 * (1.0 - dens1), 0.0, 1.0) * above;
+
+          vec3 litD = vec3(1.08, 1.08, 1.10), shD = vec3(0.50, 0.62, 0.80);
+          vec3 litS = vec3(1.75, 0.95, 0.38), shS = vec3(0.62, 0.13, 0.26);
+          vec3 litN = vec3(0.26, 0.30, 0.50), shN = vec3(0.045, 0.055, 0.14);
+          vec3 lc = litD * wD + litS * wS + litN * wN, sc = shD * wD + shS * wS + shN * wN;
+          float rim = pow(s, 6.0) * (wS * 1.5 + wD * 0.5);          // sun-side glow in the cloud body
+          vec3 cloudCol = mix(sc, lc, lit) * (1.0 + rim);
+          float edge = dens * (1.0 - dens) * 4.0;
+          cloudCol += (litS * wS * 0.6 + litD * wD * 0.35 + litN * wN * 0.8) * edge * 0.25 * pow(s, 2.0 + 6.0 * wN); // silver / gold lining
+          float moonGlowC = pow(max(dot(d, normalize(moonDir)), 0.0), 18.0) * wN;
+          cloudCol += vec3(0.45, 0.5, 0.7) * moonGlowC * 0.8;
+          cloudCol = mix(cloudCol, hor * 1.1 + cloudCol * 0.2, (1.0 - above) * 0.7);
+          c = mix(c, cloudCol, dens * 0.92);
+          cloudAlpha = dens;
+        }
+        float clear = 1.0 - cloudAlpha;
+
+        // ---------- solar disc (HDR core -> picked up by the bloom pass)
+        float disc = smoothstep(0.99985, 0.99994, s);
+        float ext = smoothstep(-0.03, 0.10, d.y);
+        vec3 discCol = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.96, 0.86), smoothstep(0.0, 0.4, e));
+        c += discCol * disc * 6.5 * sunUp * ext * clear * clear;
+
+        // ---------- night: milky-way haze, twinkling stars, glowing moon
+        if (star > 0.01) {
+          float sv = star * smoothstep(0.0, 0.22, d.y) * clear;
+          vec3 bandN = normalize(vec3(0.35, 0.62, -0.7));
+          float band = exp(-pow(dot(d, bandN) / 0.20, 2.0));
+          float bn = fbm3(d.xz * 5.0 + d.y * 3.0);
+          c += vec3(0.10, 0.11, 0.20) * band * bn * 0.9 * sv;
+          float st = starLayer(d, 46.0, 0.12, 0.0) + starLayer(d, 105.0, 0.16, 5.0) * 0.8 + starLayer(d, 210.0, 0.20, 11.0) * 0.55;
+          vec3 stCol = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.88, 0.7), hash31(floor(d * 46.0)));
+          c += stCol * st * 2.2 * sv * (1.0 - band * 0.0);
+
+          // moon disc: lit by the sun at the current phase (0 new .. 0.5 full), maria noise, soft halo
+          vec3 md = normalize(moonDir);
+          float cm = dot(d, md);
+          float ang = acos(clamp(cm, -1.0, 1.0));
+          float R = 0.040;
+          vec3 mr = normalize(cross(vec3(0.0, 1.0, 0.0), md)), mu = cross(md, mr);
+          float halo = exp(-ang * 14.0) * 0.30 + exp(-ang * 4.0) * 0.07;
+          c += vec3(0.55, 0.64, 0.95) * halo * star * clear;
+          if (cm > 0.0 && ang < R * 1.3) {
+            vec2 q = vec2(dot(d, mr), dot(d, mu)) / (R * cm);
+            float r2 = dot(q, q);
+            if (r2 < 1.0) {
+              vec3 n = vec3(q, sqrt(1.0 - r2));
+              float pa = moonPhase * 6.2831853;
+              vec3 L = vec3(sin(pa), 0.0, -cos(pa));
+              float lam = smoothstep(-0.03, 0.12, dot(n, L));
+              float maria = fbm3(q * 3.2 + 4.0);
+              float tex = 0.62 + 0.38 * smoothstep(0.35, 0.65, maria);
+              float limb = 0.85 + 0.15 * n.z;
+              vec3 mcol = vec3(1.0, 0.97, 0.88) * tex * limb * (lam * 2.1 + 0.035);
+              float edgeA = 1.0 - smoothstep(0.965, 1.0, sqrt(r2));
+              c = mix(c, mcol, edgeA * clear * star);
+            }
+          }
+        }
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 32, 20), skyMat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 48, 28), skyMat);
   sky.renderOrder = -3;
   sky.frustumCulled = false;
   scene.add(sky);
-
-  const starMat = new THREE.PointsMaterial({ color: 0xcfdcff, size: 1.7, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false });
-  const stars = (() => {
-    const n = 600, pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const th = Math.random() * Math.PI * 2, y = rand(0.06, 1), r = Math.sqrt(1 - y * y);
-      pos.set([Math.cos(th) * r * 1150, y * 1150, Math.sin(th) * r * 1150], i * 3);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const s = new THREE.Points(g, starMat);
-    s.renderOrder = -2;
-    s.frustumCulled = false;
-    scene.add(s);
-    return s;
-  })();
 
   const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunTex(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 1 }));
   sunSprite.renderOrder = -1;
   sunSprite.frustumCulled = false;
   scene.add(sunSprite);
-
-  const moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
-  moonSprite.renderOrder = -1;
-  moonSprite.frustumCulled = false;
-  moonSprite.scale.set(110, 110, 1);
-  scene.add(moonSprite);
 
   /* ------------------------------------------------------------------ city */
   const city: City = buildCity(scene, renderer);
@@ -254,6 +345,7 @@ function boot(host: HTMLElement): () => void {
     ENV.phase = n0 === 'night' && n1 === 'day' && u > 0.1 && u < 0.9 ? 'dawn' : dom;
   }
   const time = { t: 9 * HOUR };
+  let moonDay = 0; // in-game days elapsed: drives the moon phase (8-day cycle)
   const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), sunLight = new THREE.Vector3();
   // fixed moon over the ocean (west, ~22 deg up); it also acts as the night-time light direction
   const moonDir = new THREE.Vector3(-0.9, 0.38, 0.22).normalize();
@@ -468,7 +560,7 @@ function boot(host: HTMLElement): () => void {
   function updateTime(dt: number) {
     // strictly natural: 3,600 s of real time = one 24 h in-game day (no skipping)
     time.t += dt / CYCLE_SECONDS;
-    if (time.t > 1) time.t -= 1;
+    if (time.t > 1) { time.t -= 1; moonDay++; }
   }
   const yellowBase = new THREE.Color(0xf5c518);
   let campClock = performance.now();
@@ -495,14 +587,14 @@ function boot(host: HTMLElement): () => void {
 
     skyMat.uniforms.top.value.copy(ENV.top); skyMat.uniforms.hor.value.copy(ENV.hor);
     skyMat.uniforms.sunDir.value.copy(sunDir); skyMat.uniforms.sunCol.value.copy(ENV.sun); skyMat.uniforms.sunGlow.value = ENV.sunGlow;
-    starMat.opacity = ENV.star * 0.85;
+    skyMat.uniforms.star.value = ENV.star; skyMat.uniforms.uTime.value = performance.now() / 1000; skyMat.uniforms.moonDir.value.copy(moonDir);
+    skyMat.uniforms.moonPhase.value = (((moonDay + time.t) / 8 + 0.03) % 1 + 1) % 1;
 
     const vis = clamp((ENV.elev + 0.06) / 0.14, 0, 1);
-    sunSprite.material.opacity = vis * 0.9;
+    sunSprite.material.opacity = vis * 0.55;
     sunSprite.material.color.copy(ENV.sun);
     const ss = 280 + ENV.sunGlow * 200;
     sunSprite.scale.set(ss, ss, 1);
-    moonSprite.material.opacity = clamp(ENV.star * 1.1, 0, 1) * 0.95;
 
     // windows, neon, lamps
     const dayF = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
@@ -519,7 +611,7 @@ function boot(host: HTMLElement): () => void {
     });
     city.mall.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, hor: ENV.hor });
     city.dealer.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon, px: act.x, pz: act.z });
-    city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane });
+    city.villas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, win: ENV.win, lane: ENV.lane, px: act.x, pz: act.z });
     city.gas.update({ t: nowMs / 1000, dayF, lamp: ENV.lamp, neon: ENV.neon });
     treeView.x = camera.position.x; treeView.z = camera.position.z;
     city.nature.update(ENV.lamp, nowMs / 1000, {
@@ -850,7 +942,10 @@ function boot(host: HTMLElement): () => void {
     }
     return false;
   };
-  const walkEnv = { groundH: city.groundH, obstacles, car: S, cars: traffic.cars, ceilH: cave.ceilH };
+  const walkEnv = {
+    groundH: city.groundH, obstacles, car: S, cars: traffic.cars, ceilH: cave.ceilH,
+    villa: { floorH: city.villas.floorH, ground: city.villas.groundObs, upper: city.villas.upperObs, ceilH: city.villas.ceilH },
+  };
   // smooth hand-over between camera rigs (chase <-> hood <-> cockpit <-> on foot)
   const camPrev = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), key: '' };
   const trans = { t: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
@@ -928,9 +1023,7 @@ function boot(host: HTMLElement): () => void {
     camera.updateMatrixWorld();
     camPrev.pos.copy(camera.position); camPrev.quat.copy(camera.quaternion);
     sky.position.copy(camera.position);
-    stars.position.copy(camera.position);
     sunSprite.position.copy(camera.position).addScaledVector(sunDir, 1000);
-    moonSprite.position.copy(camera.position).addScaledVector(moonDir, 1000);
   }
 
   /* ------------------------------------------------------------------ HUD + minimap */

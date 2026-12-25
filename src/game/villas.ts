@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Bucket } from './bucket';
+import { makeVillaMats } from './villaMats';
+import { buildShell, buildInterior, houseLayout, floorAt, ceilAt, type HouseCtx, type Layout } from './villaInterior';
 import { VD, VILLAS, VILLA_PRICE, RING_IN, type VillaDef } from './config';
 import { MarkBuilder, sdRoundBox } from './geom';
 import { makeCanvas, mulberry32 } from './math';
@@ -14,12 +17,17 @@ import { makePalms, type PalmSpot } from './palms';
  * lighting at night; a floating roadside marker at every driveway shows "VILLA #XX - 400 CC" (or OWNED once bought).
  * Everything is merged per material, palms are instanced; collision = house, walls, hedges, columns, lamp posts and palm trunks.
  */
-export interface VillaEnv { t: number; dayF: number; lamp: number; win: number; lane: number }
+export interface VillaEnv { t: number; dayF: number; lamp: number; win: number; lane: number; px?: number; pz?: number }
 export interface Villas {
   update: (e: VillaEnv) => void;
   map: VillaMapData;
   /** the villa whose driveway pad (car) / front gate or pad (on foot) contains this point */
   zoneAt: (x: number, z: number, onFoot: boolean) => VillaDef | null;
+  /** walkable interiors: level-aware floor height (null = outside any villa), ceiling height, wall lists per storey */
+  floorH: (x: number, z: number, y: number) => number | null;
+  ceilH: (x: number, z: number, y: number) => number;
+  groundObs: Obstacle[];
+  upperObs: Obstacle[];
   dispose: () => void;
 }
 
@@ -28,32 +36,6 @@ const PARK_Y = 0.125; // the parkway lies on the fringe sidewalk slab (CURB_H = 
 const AVAIL = '#2dd4bf', OWNED = '#fbbf24';
 
 type Rect4 = [number, number, number, number];
-
-/** geometry accumulator: one merged mesh per material */
-class Bucket {
-  private m = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  add(mat: THREE.Material, g: THREE.BufferGeometry) {
-    let l = this.m.get(mat);
-    if (!l) this.m.set(mat, (l = []));
-    l.push(g);
-  }
-  box(mat: THREE.Material, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) {
-    const g = new THREE.BoxGeometry(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
-    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    this.add(mat, g);
-  }
-  build(parent: THREE.Object3D, cast: boolean, recv: boolean, order = 0) {
-    for (const [mat, geos] of this.m) {
-      const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-      if (geos.length > 1) geos.forEach((x) => x.dispose());
-      if (!g) continue;
-      const mesh = new THREE.Mesh(g, mat);
-      mesh.castShadow = cast; mesh.receiveShadow = recv; mesh.renderOrder = order;
-      parent.add(mesh);
-    }
-    this.m.clear();
-  }
-}
 
 /** flat quad (optionally sloped) with world-space asphalt UVs */
 function flatQuad(x0: number, z0: number, x1: number, z1: number, yA: number, yB = yA, uv = true): THREE.BufferGeometry {
@@ -137,7 +119,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     concrete: std({ color: 0xf1f2f4, roughness: 0.82, envMapIntensity: 0.25, emissive: 0xffcf8a, emissiveIntensity: 0 }),
     concreteDk: std({ color: 0x2b2f38, roughness: 0.7, envMapIntensity: 0.3 }),
     steel: std({ color: 0x1c2027, roughness: 0.4, metalness: 0.7, envMapIntensity: 0.6 }),
-    glass: std({ color: 0x7fa6bf, roughness: 0.08, metalness: 0.55, envMapIntensity: 1, emissive: 0xffd49a, emissiveIntensity: 0.05 }),
+    glass: std({ color: 0x4a7a92, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.1, emissive: 0xffbe55, emissiveIntensity: 0.05, transparent: true, opacity: 0.34, depthWrite: false }),
     wood: std({ color: 0x8c5a38, roughness: 0.7, envMapIntensity: 0.2 }),
     stone: std({ color: 0x5d626b, roughness: 0.92, envMapIntensity: 0.2 }),
     deck: std({ color: 0x9a6b44, roughness: 0.8, envMapIntensity: 0.15 }),
@@ -152,12 +134,13 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     wall: std({ color: 0xe9eaee, roughness: 0.85, envMapIntensity: 0.2, emissive: 0xffcf8a, emissiveIntensity: 0 }),
     lampPole: std({ color: 0x2a303d, roughness: 0.6, metalness: 0.5 }),
     poolWater: new THREE.MeshStandardMaterial({ color: 0x14a8cc, emissive: 0x1fd6ff, emissiveIntensity: 0.15, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.93 }),
-    warm: new THREE.MeshStandardMaterial({ color: 0x2a2216, emissive: 0xffc878, emissiveIntensity: 0.15 }),
+    warm: new THREE.MeshStandardMaterial({ color: 0x2a2216, emissive: 0xffbe55, emissiveIntensity: 0.15 }),
     lampHead: new THREE.MeshStandardMaterial({ color: 0x222831, emissive: 0xffb25c, emissiveIntensity: 0.1 }),
     kerb: std({ color: 0xe6e7ea, roughness: 0.8 }),
     islandLawn: std({ color: 0x2f6b3d, roughness: 1 }),
   };
   M.glass.side = THREE.DoubleSide;
+  const VM = makeVillaMats(skyEnv);
   const glowMat = (c: number) => new THREE.MeshBasicMaterial({
     map: glowTex, color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10,
@@ -170,10 +153,12 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
 
   const solid = new Bucket(), flat = new Bucket(), emit = new Bucket(), glow = new Bucket();
   const palms: PalmSpot[] = [];
-  const addObs = (minx: number, maxx: number, minz: number, maxz: number) => {
+  const groundObs: Obstacle[] = [], upperObs: Obstacle[] = [];
+  const mkObs = (minx: number, maxx: number, minz: number, maxz: number, noWalk = false): Obstacle => {
     const cx = (minx + maxx) / 2, cz = (minz + maxz) / 2, hx = (maxx - minx) / 2, hz = (maxz - minz) / 2;
-    obstacles.push({ minx, maxx, minz, maxz, sd: (x, z) => sdRoundBox(x, z, cx, cz, hx, hz, 0) });
+    return { minx, maxx, minz, maxz, noWalk, sd: (x, z) => sdRoundBox(x, z, cx, cz, hx, hz, 0) };
   };
+  const addObs = (minx: number, maxx: number, minz: number, maxz: number, noWalk = false) => { obstacles.push(mkObs(minx, maxx, minz, maxz, noWalk)); };
   const addCircleObs = (x: number, z: number, r: number) => obstacles.push({ minx: x - r, maxx: x + r, minz: z - r, maxz: z + r, sd: (px, pz) => Math.hypot(px - x, pz - z) - r });
   const palm = (x: number, z: number, solidTrunk = false, y = 0) => {
     palms.push({ x, z, y, s: 0.85 + rng() * 0.4, yaw: rng() * Math.PI * 2 });
@@ -326,11 +311,14 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
       solid.box(M.concrete, s * 13 - 1.5, s * 13 + 1.5, 0, 11.2, gz - 1.5, gz + 1.5);
       solid.box(M.concreteDk, s * 13 - 1.65, s * 13 + 1.65, 11.2, 11.5, gz - 1.65, gz + 1.65);
       emit.box(M.warm, s * 13 - 0.15, s * 13 + 0.15, 0.4, 4, gz - 1.56, gz - 1.5);
+      for (const sx of [-1, 1]) emit.box(VM.cyan, s * 13 + sx * 1.4 - 0.05, s * 13 + sx * 1.4 + 0.05, 0.3, 11.1, gz - 1.7, gz - 1.64); // pylon edge LED
+      emit.box(VM.amber, s * 13 - 1.4, s * 13 + 1.4, 11.12, 11.18, gz - 1.5, gz + 1.5);
       emit.box(M.warm, s * 13 - 0.15, s * 13 + 0.15, 0.4, 4, gz + 1.5, gz + 1.56);
       addObs(s * 13 - 1.5, s * 13 + 1.5, gz - 1.5, gz + 1.5);
       palm(s * 17.6, gz + 2, true); palm(s * 17.6, gz - 5, true);
     }
     solid.box(M.concrete, -14, 14, 7.6, 11.2, gz - 1.2, gz + 1.2);
+    emit.box(VM.cool, -14, 14, 7.5, 7.6, gz - 1.0, gz - 0.9); emit.box(VM.cool, -14, 14, 7.5, 7.6, gz + 0.9, gz + 1.0); emit.box(VM.amber, -13.8, 13.8, 7.45, 7.55, gz - 0.2, gz + 0.2);
     solid.box(M.concreteDk, -14.2, 14.2, 11.2, 11.4, gz - 1.4, gz + 1.4);
     const c = makeCanvas(1024, 192);
     drawGateSign(c);
@@ -351,6 +339,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
   const signGeo = new THREE.PlaneGeometry(6, 1);
   const mapVillas: VillaMapData['villas'] = [];
 
+  const interiors: { d: VillaDef; L: Layout; cx: number; cz: number; hx: number; hz: number; group: THREE.Group | null; build: () => THREE.Group }[] = [];
   const buildVilla = (d: VillaDef) => {
     const X = (u: number) => d.cx + u, Z = (v: number) => d.zf + d.dir * v;
     const mirror = d.id % 2 === 0 && !d.grand ? -1 : 1;
@@ -384,54 +373,47 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
       lb(emit, M.warm, u - 0.25, u + 0.25, 2.95, 3.55, 2.0, 2.3);
     }
     lb(solid, M.steel, 3.6, 3.75, 3, 6.6, 0.1, 1.5); // gate leaf swung open
+    // architectural LED: cool-white vertical strips down every driveway / gate pillar, cyan + amber driveway edge lines
+    for (const u of [3.1, 9.9]) { lb(emit, VM.cool, u - 0.06, u + 0.06, 2.66, 2.7, 0.15, 1.85); lb(emit, VM.cool, u - 0.06, u + 0.06, 3.8, 3.84, 0.15, 1.85); }
+    lb(emit, VM.cyan, -22.08, -21.96, -3, 24, 0.086, 0.1); lb(emit, VM.cyan, -12.04, -11.92, -3, 24, 0.086, 0.1);
+    lb(emit, VM.amber, 3.3, 3.36, 3.6, 27, 0.07, 0.09); lb(emit, VM.amber, 9.64, 9.7, 3.6, 27, 0.07, 0.09);
 
     // ---- hedges round the back and sides
     lb(solid, M.hedge, -LW, LW, 78.4, 80, 0, 1.8); obs(-LW, LW, 78.4, 80);
     lb(solid, M.hedge, -LW, -LW + 1.4, 3.5, 80, 0, 1.8); obs(-LW, -LW + 1.4, 3.5, 80);
     lb(solid, M.hedge, LW - 1.4, LW, 3.5, 80, 0, 1.8); obs(LW - 1.4, LW, 3.5, 80);
 
-    // ---- the house: white concrete + glass
-    const gU = d.grand ? 34 : 21; // ground floor half-width
-    const uU0 = mirror > 0 ? (d.grand ? -8 : -4) : (d.grand ? -42 : -30), uU1 = mirror > 0 ? (d.grand ? 42 : 30) : (d.grand ? 8 : 4); // upper floor (cantilevers 8 m past the ground floor)
-    lb(solid, M.concrete, -gU, gU, 27, 52, 0.05, 3.7);
-    lb(solid, M.concrete, uU0, uU1, 25, 47, 3.7, 7.0);
-    lb(solid, M.concrete, -gU - 0.6, gU + 0.6, 26, 53, 3.7, 3.95); // roof slab / terrace
-    lb(solid, M.concrete, uU0 - 0.6, uU1 + 0.6, 24, 48, 7.0, 7.3);
-    lb(solid, M.concreteDk, uU0 - 0.2, uU1 + 0.2, 23.8, 48.2, 7.3, 7.38);
-    lb(solid, M.concreteDk, -gU - 0.6, gU + 0.6, 25.9, 53.1, 3.62, 3.7); // dark shadow gap under the slab
-    obs(-gU, gU, 27, 52);
+    // ---- the house: hollow, walkable white-concrete + tinted-glass mansion (see villaInterior.ts)
+    const L = houseLayout(d);
+    const { gU, uU0, uU1 } = L;
+    const mkRect = (list: Obstacle[]) => (u0: number, u1: number, v0: number, v1: number) => {
+      const za = Z(v0), zb = Z(v1);
+      list.push(mkObs(X(Math.min(u0, u1)), X(Math.max(u0, u1)), Math.min(za, zb), Math.max(za, zb)));
+    };
+    const ctx: HouseCtx = { d, L, X, Z, lb, solid, emit, M: M as unknown as Record<string, THREE.Material>, I: VM, accent, gO: mkRect(groundObs), uO: mkRect(upperObs) };
+    buildShell(ctx);
+    if (mirror > 0) lb(solid, accent, uU0, uU0 + 3.0, 24.75, 25.15, 3.75, 6.95); else lb(solid, accent, uU1 - 3.0, uU1, 24.75, 25.15, 3.75, 6.95);
+    // car-only collision for the whole house footprint (the on-foot walker uses the hollow wall lists instead)
+    { const za = Z(27), zb = Z(52); addObs(X(-gU), X(gU), Math.min(za, zb), Math.max(za, zb), true); }
     // cantilever support + its collision
     const colU = mirror > 0 ? uU1 - 1 : uU0 + 1;
     lb(solid, M.steel, colU - 0.2, colU + 0.2, 25.4, 25.8, 0, 3.7); obs(colU - 0.25, colU + 0.25, 25.35, 25.85);
-    // ground-floor glazing (front) either side of the door, rear sliding doors
-    const gl0 = -gU + 3, gl1 = gU - 1;
-    lb(solid, M.glass, gl0, 3.8, 26.82, 27.0, 0.45, 3.3); lb(solid, M.glass, 9.2, gl1, 26.82, 27.0, 0.45, 3.3);
-    for (let u = gl0; u <= 3.8; u += 3.7) lb(solid, M.steel, u - 0.05, u + 0.05, 26.78, 27.02, 0.4, 3.35);
-    for (let u = 9.2; u <= gl1 + 0.1; u += 3.7) lb(solid, M.steel, u - 0.05, u + 0.05, 26.78, 27.02, 0.4, 3.35);
-    lb(solid, M.glass, -gU + 3, gU - 3, 52.0, 52.14, 0.45, 3.3);
-    for (let u = -gU + 3; u <= gU - 3 + 0.1; u += 4.7) lb(solid, M.steel, u - 0.05, u + 0.05, 51.96, 52.18, 0.4, 3.35);
-    // front door + wall-washed accent panel
-    lb(solid, M.wood, 5.3, 7.7, 26.8, 27.1, 0.05, 2.7); lb(solid, M.steel, 5.15, 7.85, 26.75, 26.95, 2.7, 2.85);
-    lb(solid, accent, -gU, -gU + 2.6, 26.78, 27.1, 0.05, 3.7);
-    // upper floor: glass band (front) + slatted screen + rear / side glazing
-    const ua = mirror > 0 ? uU0 + 3.2 : uU0 + 1, ub = mirror > 0 ? uU1 - 1 : uU1 - 3.2;
-    lb(solid, M.glass, ua, ub, 24.82, 25.0, 4.25, 6.45);
-    for (let u = ua; u <= ub + 0.1; u += 3.9) lb(solid, M.steel, u - 0.05, u + 0.05, 24.78, 25.02, 4.2, 6.5);
-    if (mirror > 0) lb(solid, accent, uU0, uU0 + 3.0, 24.8, 25.1, 3.75, 6.95); else lb(solid, accent, uU1 - 3.0, uU1, 24.8, 25.1, 3.75, 6.95);
-    for (let u = uU0 + 2; u < uU1 - 1; u += 5) lb(solid, M.glass, u, u + 3.5, 46.9, 47.06, 4.3, 6.5);
-    lb(solid, M.glass, mirror > 0 ? uU1 : uU0 - 0.14, mirror > 0 ? uU1 + 0.14 : uU0, 28, 44, 4.3, 6.5);
-    // balustrade on the terrace, entry canopy over the door
+    // upper roof slab + trim, entry canopy over the door, terrace balustrade
+    lb(solid, M.concrete, uU0 - 0.6, uU1 + 0.6, 24, 48, 7.0, 7.3);
+    lb(solid, M.concreteDk, uU0 - 0.2, uU1 + 0.2, 23.8, 48.2, 7.3, 7.38);
     lb(solid, M.glass, mirror > 0 ? -gU : uU1 + 0.5, mirror > 0 ? uU0 - 0.5 : gU, 26.1, 26.2, 3.95, 4.95);
     lb(solid, M.steel, 3.5, 9.5, 22, 27, 3.0, 3.2);
     lb(solid, M.steel, 3.55, 3.85, 22, 22.3, 0, 3.0); lb(solid, M.steel, 9.15, 9.45, 22, 22.3, 0, 3.0);
+    lb(emit, VM.cool, 3.5, 9.5, 21.94, 22.0, 3.0, 3.2); // canopy edge LED
     // roof plant
     lb(solid, M.concreteDk, mirror > 0 ? uU1 - 6 : uU0 + 2, mirror > 0 ? uU1 - 2 : uU0 + 6, 30, 34, 7.38, 8.1);
+    interiors.push({ d, L, cx: X(0), cz: Z(39.5), hx: gU + (L.grand ? 10 : 10), hz: 20, group: null, build: () => buildInterior(ctx) });
 
     // ---- warm architectural lighting (sconces, downlights, bollards, uplights) + their light pools
     lb(emit, M.warm, 4.4, 4.7, 26.7, 26.85, 2.1, 2.7); lb(emit, M.warm, 8.3, 8.6, 26.7, 26.85, 2.1, 2.7);
     lb(emit, M.warm, 5.3, 7.7, 22.6, 26.6, 2.96, 3.0);
     lb(emit, M.warm, -gU + 3.5, -gU + 4.1, 26.7, 26.85, 2.3, 3.1); lb(emit, M.warm, gU - 3.5, gU - 2.9, 26.7, 26.85, 2.3, 3.1);
-    lb(emit, M.warm, ua, ub, 24.7, 24.82, 6.55, 6.62); // upper-floor cove light
+    { const ua = mirror > 0 ? uU0 + 3.2 : uU0 + 1, ub = mirror > 0 ? uU1 - 1 : uU1 - 3.2; lb(emit, M.warm, ua, ub, 24.7, 24.82, 6.55, 6.62); } // upper-floor cove light
     lb(emit, M.warm, -gU, gU, 52.1, 52.3, 3.56, 3.62); // rear cove
     for (const u of [3.6, 9.4]) for (const v of [8, 14, 20]) lb(emit, M.warm, u - 0.12, u + 0.12, v - 0.12, v + 0.12, 0, 0.7);
     for (const u of [-22.2, -11.8]) lb(emit, M.warm, u - 0.1, u + 0.1, 23.7, 23.9, 0, 0.4);
@@ -458,6 +440,10 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
       lb(solid, M.lounger, u - 0.45, u + 0.45, v + 1.6, v + 2.1, 0.4, 0.95);
     }
     lb(emit, M.warm, -gU, gU, 52.15, 52.3, 0.12, 0.2); // deck edge light strip
+    // glowing infinity-pool edge: cyan LED coping + amber deck-line
+    lb(emit, VM.cyan, -pu, -pu + 0.14, 60, pv1, 0.14, 0.21); lb(emit, VM.cyan, pu - 0.14, pu, 60, pv1, 0.14, 0.21);
+    lb(emit, VM.cyan, -pu, pu, 60, 60.14, 0.14, 0.21); lb(emit, VM.cool, -pu, pu, pv1 - 0.14, pv1, 0.14, 0.21);
+    lb(emit, VM.amber, -(pu + 6), pu + 6, 58, 58.1, 0.1, 0.13);
     glowQuad(G.warm, X(0), Z(55), Math.max(18, gU * 1.1), 0.13);
 
     // ---- landscaping: shrubs flanking the walkway, palms with uplights
@@ -524,6 +510,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
 
   const update = (e: VillaEnv) => {
     const { lamp: l, win, lane, t } = e;
+    VM.update(l, e.dayF);
     M.glass.emissiveIntensity = 0.04 + win * 0.95;
     M.warm.emissiveIntensity = 0.12 + l * 3.4;
     M.poolWater.emissiveIntensity = 0.12 + l * 1.25;
@@ -532,6 +519,16 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     M.wall.emissiveIntensity = l * 0.045;
     G.warm.opacity = l * 0.55; G.pool.opacity = l * 0.5; G.street.opacity = l * 0.5;
     markWhite.color.setScalar(lane); markYellow.color.setScalar(lane * 0.95);
+    // furniture culling: interiors are built lazily when you get near and hidden again beyond 45 m (zero dynamic lights anywhere)
+    if (e.px !== undefined && e.pz !== undefined) {
+      for (const it of interiors) {
+        const dx = Math.max(Math.abs(e.px - it.cx) - it.hx, 0), dz = Math.max(Math.abs(e.pz - it.cz) - it.hz, 0), dist = Math.hypot(dx, dz);
+        if (dist < 45) {
+          if (!it.group) { it.group = it.build(); group.add(it.group); }
+          it.group.visible = true;
+        } else if (it.group) it.group.visible = false;
+      }
+    }
     for (const d of diamonds) {
       d.mesh.rotation.y = t * 1.3 + d.ph;
       d.mesh.position.y = 4.2 + Math.sin(t * 1.8 + d.ph) * 0.18;
@@ -547,6 +544,30 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     return null;
   };
 
+  const layouts = VILLAS.map((d) => houseLayout(d));
+  const floorH = (x: number, z: number, y: number): number | null => {
+    for (let i = 0; i < VILLAS.length; i++) {
+      const d = VILLAS[i];
+      if (Math.abs(x - d.cx) > 75) continue;
+      const v = (z - d.zf) * d.dir;
+      if (v < 20 || v > 56) continue;
+      const h = floorAt(layouts[i], x - d.cx, v, y);
+      if (h !== null) return h;
+    }
+    return null;
+  };
+  const ceilH = (x: number, z: number, y: number): number => {
+    for (let i = 0; i < VILLAS.length; i++) {
+      const d = VILLAS[i];
+      if (Math.abs(x - d.cx) > 75) continue;
+      const v = (z - d.zf) * d.dir;
+      if (v < 20 || v > 56) continue;
+      const h = ceilAt(layouts[i], x - d.cx, v, y);
+      if (h < 1e8) return h;
+    }
+    return 1e9;
+  };
+
   const map: VillaMapData = {
     name: VD.name,
     bounds: [DX0, zN, DX1, zS],
@@ -555,5 +576,5 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     gate: { x: 0, z: VD.gateZ },
     villas: mapVillas,
   };
-  return { update, map, zoneAt, dispose: unsub };
+  return { update, map, zoneAt, floorH, ceilH, groundObs, upperObs, dispose: unsub };
 }

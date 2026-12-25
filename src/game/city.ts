@@ -30,6 +30,8 @@ import { makeLedSet, WRAP_TILE_W, WRAP_H, type LedKind } from './billboards';
 export interface Obstacle {
   minx: number; maxx: number; minz: number; maxz: number;
   sd: (x: number, z: number) => number;
+  /** solid for cars only: the on-foot walker ignores it (hollow walkable villa shells are modelled by dedicated wall lists) */
+  noWalk?: boolean;
 }
 
 export interface City {

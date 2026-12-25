@@ -21,6 +21,12 @@ export interface WalkEnv {
   cars: readonly CarLike[];
   /** roof height above a point (underground only): keeps the camera inside the cave */
   ceilH?: (x: number, z: number) => number;
+  /** walkable villa interiors: level-aware floor height, wall lists for the ground / upper storey and the ceiling above a point */
+  villa?: {
+    floorH: (x: number, z: number, y: number) => number | null;
+    ground: Obstacle[]; upper: Obstacle[];
+    ceilH: (x: number, z: number, y: number) => number;
+  };
 }
 
 export class Walker {
@@ -69,6 +75,8 @@ export class Walker {
 
   /** feet probe: highest of the centre and four points on a small ring, so kerb bevels never clip through the boots */
   private ground(env: WalkEnv, x: number, z: number) {
+    const vf = env.villa?.floorH(x, z, this.y);
+    if (vf !== null && vf !== undefined) return vf;
     let h = env.groundH(x, z);
     const r = 0.22;
     h = Math.max(h, env.groundH(x + r, z), env.groundH(x - r, z), env.groundH(x, z + r), env.groundH(x, z - r));
@@ -125,7 +133,10 @@ export class Walker {
 
   private collide(env: WalkEnv) {
     for (let pass = 0; pass < 3; pass++) {
-      for (const ob of env.obstacles) {
+      const vl = env.villa ? (this.y > 2.6 ? env.villa.upper : env.villa.ground) : null;
+      for (let oi = 0, on = env.obstacles.length + (vl ? vl.length : 0); oi < on; oi++) {
+        const ob = oi < env.obstacles.length ? env.obstacles[oi] : vl![oi - env.obstacles.length];
+        if (ob.noWalk) continue;
         if (this.x < ob.minx - 3 || this.x > ob.maxx + 3 || this.z < ob.minz - 3 || this.z > ob.maxz + 3) continue;
         const sd = ob.sd(this.x, this.z);
         if (sd >= RADIUS) continue;
@@ -185,10 +196,14 @@ export class Walker {
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const want = 3.7 + sprintF * 0.6;
     this.dist = lerp(this.dist, want, 1 - Math.exp(-dt * 4));
+    const vl = env.villa ? (this.y > 2.6 ? env.villa.upper : env.villa.ground) : null;
     const blocked = (x: number, z: number) => {
-      for (const ob of env.obstacles) {
-        if (x < ob.minx - 3 || x > ob.maxx + 3 || z < ob.minz - 3 || z > ob.maxz + 3) continue;
-        if (ob.sd(x, z) < 0.55) return true;
+      for (const list of vl ? [env.obstacles, vl] : [env.obstacles]) {
+        for (const ob of list) {
+          if (ob.noWalk) continue;
+          if (x < ob.minx - 3 || x > ob.maxx + 3 || z < ob.minz - 3 || z > ob.maxz + 3) continue;
+          if (ob.sd(x, z) < 0.55) return true;
+        }
       }
       return false;
     };
@@ -198,6 +213,7 @@ export class Walker {
     const cx = px + sn * cp * d, cz = pz + cs * cp * d;
     let cy = Math.max(py + sp * d, env.groundH(cx, cz) + 0.35);
     if (env.ceilH) cy = Math.min(cy, Math.max(env.ceilH(cx, cz) - 0.3, env.groundH(cx, cz) + 0.35));
+    if (env.villa) { const vc = env.villa.ceilH(cx, cz, this.y); if (vc < 1e8) cy = Math.min(cy, Math.max(vc - 0.25, this.y + 0.5)); }
     camera.position.set(cx, cy, cz);
     camera.lookAt(px, py - 0.12, pz); // the pivot sits right of the head, so the hero frames on the left third of the screen
     return 62 + sprintF * 10;
