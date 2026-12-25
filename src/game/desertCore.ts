@@ -70,6 +70,11 @@ const padSd = (x: number, z: number) => {
 };
 export const inRestStop = (x: number, z: number) => { if (x < REST.x - 120 || x > REST.x + 120) return false; const [a, b] = restLocal(x, z); return Math.abs(a) < 88 && b > PW - 3 && b < 90; };
 
+/* ------------------------------------------------------------------ DUNES 4X4 RENTALS: flat yard on the south shoulder, where the highway meets the dunes */
+export const HUB = { x0: 648, x1: 740, z0: 12, z1: 100, x: 694, z: 56 };
+const hubSd = (x: number, z: number) => sdBox(x, z, (HUB.x0 + HUB.x1) / 2, (HUB.z0 + HUB.z1) / 2, (HUB.x1 - HUB.x0) / 2, (HUB.z1 - HUB.z0) / 2);
+export const inHub = (x: number, z: number) => hubSd(x, z) < 1;
+
 /* ------------------------------------------------------------------ main desert camp oasis (dune valley, south of the highway) */
 export const CAMP = (() => {
   const x = 2300, z = zc(x) + 330;
@@ -133,7 +138,7 @@ function duneField(x: number, z: number): number {
 export function pavedDist(x: number, z: number): number {
   const q = hwyQ(x, z);
   let d = q.xs <= PLAZA_X ? Math.abs(q.lat) - pwAt(q.xs) : 1e3;
-  d = Math.min(d, Math.hypot(x - PLAZA_X, z - zc(PLAZA_X)) - PLAZA_R, padSd(x, z));
+  d = Math.min(d, Math.hypot(x - PLAZA_X, z - zc(PLAZA_X)) - PLAZA_R, padSd(x, z), hubSd(x, z));
   return d;
 }
 
@@ -154,7 +159,7 @@ export function terrainH(x: number, z: number): number {
   const q = hwyQ(x, z);
   const pd = Math.hypot(x - PLAZA_X, z - zc(PLAZA_X)) - PLAZA_R;
   let rd = q.xs <= PLAZA_X ? Math.abs(q.lat) - pwAt(q.xs) : 1e3;
-  rd = Math.min(rd, pd, padSd(x, z));
+  rd = Math.min(rd, pd, padSd(x, z), hubSd(x, z));
   if (rd < 85) {
     const yr = yRoad(Math.min(q.xs, PLAZA_X));
     if (rd <= 0) return yr;
@@ -191,6 +196,7 @@ export const DESERT_MAP = (() => {
   return {
     x0: DX0, x1: DX1, z0: -DZ, z1: DZ, pw: PW, highway,
     rest: { x: REST.x, z: REST.z + 46, name: 'DESERT STOP', sub: 'FUEL · REST AREA' },
+    rental: { x: HUB.x, z: HUB.z, name: 'DUNES 4X4 RENTALS', sub: '6 GULF 4X4s · TUNING YARD' },
     camp: { x: CAMP.x, z: CAMP.z, name: 'AL BADAYER DESERT CAMP', sub: 'MAJLIS · BONFIRE · BBQ · PARKING' },
     plaza: { x: PLAZA_X, z: zc(PLAZA_X), r: PLAZA_R },
     dunes: [
@@ -199,7 +205,7 @@ export const DESERT_MAP = (() => {
     ],
     pin: { x: 1500, z: zc(1500) - 30, name: 'DESERT HIGHWAY', sub: '4 LANES · HAJWALA · 3.2 KM' },
     signs: [
-      sgn(700, 'DUNES 2 KM', 'GULF DESERT'),
+      sgn(618, 'DUNES 2 KM', 'GULF DESERT'),
       sgn(1020, 'REST STOP 500 M', 'FUEL · FOOD'),
       sgn(1250, 'DESERT CAMP 5 KM', 'MAJLIS OASIS'),
       sgn(1950, 'DUNES 1 KM', 'OFF-ROAD ONLY'),

@@ -1,4 +1,4 @@
-import { DESERT_MAP, DX0, DZ, PW, PLAZA_R, REST, CAMP, terrainH, restWorld, sstep } from './desertCore';
+import { DESERT_MAP, DX0, DZ, PW, PLAZA_R, REST, CAMP, HUB, terrainH, restWorld, sstep } from './desertCore';
 import { makeCanvas } from './math';
 
 /** map drawing for the GULF DESERT: a hillshaded sand-dune image (built lazily from the real height field) + vector highway / rest stop / oasis */
@@ -58,6 +58,10 @@ export function drawDesertVector(g: CanvasRenderingContext2D, px: number) {
     g.closePath(); g.fill();
   };
   quad(REST.a0, PW, REST.a1, REST.b1, '#59627a');
+  // DUNES 4X4 RENTALS yard + the six display bays
+  g.fillStyle = '#a8713c'; g.fillRect(HUB.x0, HUB.z0, HUB.x1 - HUB.x0, HUB.z1 - HUB.z0);
+  g.fillStyle = '#fdba74'; for (let i = 0; i < 6; i++) g.fillRect(653 + i * 11.4, 52, 4, 8);
+  g.fillStyle = '#d9b98a'; g.fillRect(730, 37, 6, 6);
   quad(-52, 21, -12, 41, '#e8a34a'); quad(16, 58, 66, 74, '#e9d6a6');
   // oasis valley
   g.fillStyle = 'rgba(52,170,120,.30)'; g.strokeStyle = 'rgba(110,231,183,.8)'; g.lineWidth = Math.max(1.6, 1.4 * px);

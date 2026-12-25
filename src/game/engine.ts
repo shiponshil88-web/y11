@@ -26,7 +26,7 @@ import { initAudio, sfx, updateAudio, setEngineVoice, type AudioRig } from './au
 import { bridge } from './shared';
 import { buildCockpit, COCKPIT_EYE, COCKPIT_TARGET, COCKPIT_FOV, type Cockpit } from './cockpit';
 import { buildLuxCar } from './luxCars';
-import { CARS, garage, topKmh, type CarId } from './garage';
+import { CARS, garage, topKmh, type CarId, type CarSpec } from './garage';
 import type { DealerZone } from './dealership';
 import { Walker } from './onfoot';
 import { Pedestrians } from './pedestrians';
@@ -37,6 +37,11 @@ import { SandFx } from './sandFx';
 import { sandAmt, inDesert, inRestStop, pavedDist, DESERT_MAP, DX0, CAMP } from './desertCore';
 import { desertImage, drawDesertVector, drawDuneGlyph, drawHighwayGlyph, drawMajlisGlyph, DESERT_COL, CAMP_COL, DUNE_COL } from './desertMapDraw';
 import { economy } from './economy';
+import { build4x4, RENTALS, isRental, type RideId, type RentalSpec, type RentalId, type Rental4x4 } from './rental4x4';
+import { RentalHub, RENTAL_BAY, nearRentalBooth } from './rentalHub';
+import { Recovery, type RecoveryCtx } from './recovery';
+import { AbuFanous } from './abuFanous';
+import { inHub } from './desertCore';
 
 const CAR_R = 1.05;
 
@@ -268,18 +273,27 @@ function boot(host: HTMLElement): () => void {
   const stockCockpit = buildCockpit(CARS.stock.cockpit);
   player.add(stockCockpit.group);
   // garage: the stock sedan + the three APEX MOTORS cars share the one physics body; only model / cockpit / spec change
-  interface Ride { id: CarId; model: THREE.Object3D; roof: THREE.Object3D | null; cockpit: Cockpit }
-  const rides = new Map<CarId, Ride>();
+  interface Ride { id: RideId; model: THREE.Object3D; roof: THREE.Object3D | null; cockpit: Cockpit; rental?: Rental4x4 }
+  const rides = new Map<RideId, Ride>();
   rides.set('stock', { id: 'stock', model: player.getObjectByName('playerCar')!, roof: player.getObjectByName('roof') ?? null, cockpit: stockCockpit });
   let ride = rides.get('stock')!;
-  let spec = CARS.stock;
-  const getRide = (id: CarId): Ride => {
+  let spec: CarSpec | RentalSpec = CARS.stock;
+  const getRide = (id: RideId): Ride => {
     let r = rides.get(id);
+    if (!r && isRental(id)) {
+      const rental = build4x4(id);
+      rental.group.visible = false;
+      player.add(rental.group);
+      const ck = buildCockpit(RENTALS[id].cockpit);
+      player.add(ck.group);
+      r = { id, model: rental.group, roof: rental.roof, cockpit: ck, rental };
+      rides.set(id, r);
+    }
     if (!r) {
       const lux = buildLuxCar(id as 'suv' | 'roadster' | 'supercar', { head: headMat, tail: playerTailMat, shadow: contactShadowMat });
       lux.group.visible = false;
       player.add(lux.group);
-      const ck = buildCockpit(CARS[id].cockpit);
+      const ck = buildCockpit(CARS[id as CarId].cockpit);
       player.add(ck.group);
       r = { id, model: lux.group, roof: lux.roof, cockpit: ck };
       rides.set(id, r);
@@ -287,10 +301,10 @@ function boot(host: HTMLElement): () => void {
     return r;
   };
   let audio: AudioRig | null = null;
-  function setRide(id: CarId) {
+  function setRide(id: RideId) {
     const r = getRide(id);
     for (const o of rides.values()) { o.model.visible = o === r; if (o !== r) o.cockpit.group.visible = false; }
-    ride = r; spec = CARS[id];
+    ride = r; spec = isRental(id) ? RENTALS[id] : CARS[id];
     setEngineVoice(audio, spec.engine);
   }
   setRide(garage.equipped);
@@ -308,6 +322,11 @@ function boot(host: HTMLElement): () => void {
   const sandPlume = new SandFx(scene, 900); // billowy golden-orange sand plumes / rooster-tails off all four wheels
   const sandGrain = new SandFx(scene, 520, true); // flying sand grains
   setTimeout(() => { try { desertImage(); } catch { /* map image is built lazily anyway */ } }, 3000); // pre-warm the dune relief for the minimap / full map
+  // DUNES 4X4 RENTALS yard, soft-sand recovery + tow truck, Abu Fanous
+  const rentalHub = new RentalHub(scene, city.obstacles);
+  const recovery = new Recovery(scene);
+  const abu = new AbuFanous(scene);
+  let rentalId: RentalId | null = null, rentalZone = false;
   bridge.map = { ...city.minimap, ringIn: RING_IN, pitch: P, nodes: NODES, cave: cave.map };
   bridge.cars = traffic.cars;
   bridge.camps = camps.list;
@@ -409,6 +428,7 @@ function boot(host: HTMLElement): () => void {
     S.onFoot = false; S.parking = false; walker.despawn(); cave.reset();
     S.fuel = 100; S.fuelWarn = 0; refuel.on = false;
     traffic.reset(S);
+    recovery.reset();
   }
   /* V: put the car back on the nearest right-hand lane, pointing along the avenue */
   function snapToRoad() {
@@ -519,6 +539,7 @@ function boot(host: HTMLElement): () => void {
     if (e.code === 'KeyM') return; // M opens the full-screen map (handled in App.tsx)
     keys[e.code] = true;
     if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
+    if (S.mode === 'play' && recovery.key(e.code, recoveryCtx())) return;
     switch (e.code) {
       case 'KeyC':
         if (S.mode === 'play' && S.onFoot) { walker.toggleView(); toast(walker.fpv ? 'FIRST PERSON' : 'THIRD PERSON'); }
@@ -761,7 +782,8 @@ function boot(host: HTMLElement): () => void {
       if (!Number.isNaN(wy) && wy - city.groundH(S.x, S.z) > 0.12) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (2.6 + Math.abs(vf) * 0.09) * dt);
     }
     if (play && S.sand > 0.01) { // loose Gulf sand: rolling resistance + quadratic drag (caps the top speed on the dunes)
-      vf -= Math.sign(vf) * Math.min(Math.abs(vf), (1.1 + Math.abs(vf) * 0.02 + 0.0013 * vf * vf) * S.sand * dt);
+      const tyreK = isRental(spec.id) ? 0.45 : 1; // aired-down balloon tyres float on the sand
+      vf -= Math.sign(vf) * Math.min(Math.abs(vf), (1.1 + Math.abs(vf) * 0.02 + 0.0013 * vf * vf) * S.sand * tyreK * dt);
     }
     S.throttle = throttle;
     // recompose along old axes
@@ -826,7 +848,8 @@ function boot(host: HTMLElement): () => void {
         else { S.gx = 0; S.gz = 0; }
       } else { S.sand = 0; S.gx = 0; S.gz = 0; }
       const n = clamp(Math.ceil((Math.max(S.speed, 1) * dt) / 0.9), 1, 6);
-      for (let k = 0; k < n; k++) {
+      if (recovery.holds) { S.vx = S.vz = S.vf = S.vl = 0; S.steer = S.steerN = 0; } // bogged / on the winch
+      else for (let k = 0; k < n; k++) {
         physicsStep(dt / n, true);
         impact = Math.max(impact, collideWorld());
       }
@@ -1325,6 +1348,7 @@ function boot(host: HTMLElement): () => void {
     pinAt(OFFROAD_MAP.pin.x, OFFROAD_MAP.pin.z, 'MOUNTAIN ROAD', '#f59e0b', 'rgba(32,20,6,.92)', MOUNTAIN_COL, (x, y, sz) => drawMountainGlyph(mm, x, y, sz));
     // GULF DESERT: highway, dunes, rest stop and the main camp oasis
     pinAt(DESERT_MAP.pin.x, DESERT_MAP.pin.z, 'DESERT HIGHWAY', '#fbbf24', 'rgba(40,24,6,.92)', DESERT_COL, (x, y, sz) => drawHighwayGlyph(mm, x, y, sz), true);
+    pinAt(DESERT_MAP.rental.x, DESERT_MAP.rental.z, '4X4 RENTALS', '#fb923c', 'rgba(48,20,4,.92)', '#fdba74', (x, y, sz) => { mm.fillStyle = '#fdba74'; mm.font = `900 ${sz * 1.15}px Orbitron, sans-serif`; mm.fillText('4X4', x, y); });
     pinAt(DESERT_MAP.rest.x, DESERT_MAP.rest.z, 'DESERT STOP', '#10b981', 'rgba(4,28,20,.92)', '#a7f3d0', (x, y, sz) => drawPumpGlyph(mm, x, y, sz));
     pinAt(DESERT_MAP.camp.x, DESERT_MAP.camp.z, 'DESERT CAMP', CAMP_COL, 'rgba(40,18,4,.92)', '#fed7aa', (x, y, sz) => drawMajlisGlyph(mm, x, y, sz));
     for (const dn of DESERT_MAP.dunes) pinAt(dn.x, dn.z, 'SAND DUNES', '#f59e0b', 'rgba(40,24,6,.92)', DUNE_COL, (x, y, sz) => drawDuneGlyph(mm, x, y, sz), true);
@@ -1413,7 +1437,7 @@ function boot(host: HTMLElement): () => void {
   }
 
   const desertWhere = (x: number, z: number) =>
-    inRestStop(x, z) ? 'DESERT STOP' : Math.hypot(x - CAMP.x, z - CAMP.z) < 100 ? 'AL BADAYER DESERT CAMP' : pavedDist(x, z) < 1 ? 'DESERT HIGHWAY' : x < DX0 + 60 ? 'DESERT GATE' : 'GULF SAND DUNES';
+    inHub(x, z) ? 'DUNES 4X4 RENTALS' : inRestStop(x, z) ? 'DESERT STOP' : Math.hypot(x - CAMP.x, z - CAMP.z) < 100 ? 'AL BADAYER DESERT CAMP' : pavedDist(x, z) < 1 ? 'DESERT HIGHWAY' : x < DX0 + 60 ? 'DESERT GATE' : 'GULF SAND DUNES';
   let hudT = 0;
   let gaugeShown = true, locText = '—', promptOn = false, fuelShown = false, refShown = false;
   const promptEl = $('enterPrompt');
@@ -1481,7 +1505,7 @@ function boot(host: HTMLElement): () => void {
   function updateWalker(dt: number) {
     if (S.onFoot) {
       if (keys.KeyQ) walker.look(2.0 * dt, 0);
-      if (keys.KeyE && !dealerZone && !villaZone) walker.look(-2.0 * dt, 0);
+      if (keys.KeyE && !dealerZone && !villaZone && !rentalZone) walker.look(-2.0 * dt, 0);
       walker.update(dt, {
         f: !!(keys.KeyW || keys.ArrowUp), b: !!(keys.KeyS || keys.ArrowDown), l: !!(keys.KeyA || keys.ArrowLeft), r: !!(keys.KeyD || keys.ArrowRight),
         sprint: !!(keys.ShiftLeft || keys.ShiftRight), jump: !!keys.Space,
@@ -1538,6 +1562,8 @@ function boot(host: HTMLElement): () => void {
     const cid = id as CarId;
     if (S.mode !== 'play' || !(cid in CARS) || !garage.owns(cid)) return false;
     garage.setEquipped(cid);
+    rentalId = null;
+    recovery.reset();
     setRide(cid);
     const b = DEALER.bay;
     // hand the keys over: the car appears in the delivery bay, nose towards the avenue, and the driver is already inside
@@ -1553,12 +1579,55 @@ function boot(host: HTMLElement): () => void {
     return true;
   }
   bridge.ui.equip = equipCar;
+  /* ---- DUNES 4X4 RENTALS (E at the booth) */
+  function deliverToHub(id: RideId) {
+    setRide(id);
+    const b = RENTAL_BAY;
+    Object.assign(S, { x: b.x, z: b.z, yaw: b.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0 });
+    refuel.on = false;
+    recovery.reset();
+    S.gy = city.groundH(b.x, b.z); S.pitch = 0; S.camYaw = S.yaw;
+    walker.despawn();
+    S.onFoot = false;
+  }
+  function rentCar(id: string): { ok: boolean; msg: string } {
+    if (S.mode !== 'play' || !isRental(id)) return { ok: false, msg: 'RENTAL DESK IS CLOSED' };
+    const r = RENTALS[id];
+    const fresh = rentalId !== id;
+    if (fresh && !economy.spend(r.price, 'rental')) return { ok: false, msg: `NOT ENOUGH CC · ${r.short} COSTS ${r.price} CC` };
+    rentalId = id;
+    deliverToHub(id);
+    S.fuel = 100; S.fuelWarn = 0;
+    sfx(audio, 'coin');
+    toast(`${fresh ? `−${r.price} CC · ` : ''}${r.short} READY · FULL TANK · HIT THE DUNES`);
+    return { ok: true, msg: '' };
+  }
+  function returnCar() {
+    if (S.mode !== 'play') return;
+    rentalId = null;
+    deliverToHub(garage.equipped);
+    toast(`${spec.name.toUpperCase()} · BACK IN YOUR OWN CAR`);
+  }
+  bridge.ui.rent = rentCar;
+  bridge.ui.returnCar = returnCar;
+  bridge.ui.currentRental = () => rentalId;
+  const recoveryCtx = (): RecoveryCtx => ({
+    car: S, playing: S.mode === 'play', fourWD: isRental(spec.id), awd: spec.id === 'suv', keys, groundH: city.groundH,
+    toast, clink: () => sfx(audio, 'clink'), coin: () => sfx(audio, 'coin'),
+  });
+  bridge.ui.recoveryKey = (code) => { if (S.mode === 'play' && !bridge.paused) recovery.key(code, recoveryCtx()); };
+  cleanups.push(() => { bridge.ui.rent = bridge.ui.returnCar = bridge.ui.currentRental = bridge.ui.recoveryKey = null; recovery.reset(); });
   cleanups.push(() => { bridge.ui.equip = null; bridge.ui.openDealer = null; bridge.ui.spawnVilla = null; });
   /* ---- PALM GROVE VILLAS (E at a driveway / front gate), EDENFALL FUEL (E in a pump bay), spawn at an owned villa */
   let villaZone: VillaDef | null = null, gasBay = -1, actKey = '';
   function pressE() {
     if (refuel.on) return;
     if (S.onFoot && dealerZone) { openDealer(); return; }
+    if (rentalZone) {
+      for (const k in keys) keys[k] = false;
+      bridge.ui.openRental?.();
+      return;
+    }
     if (villaZone) {
       for (const k in keys) keys[k] = false;
       bridge.ui.openVilla?.(villaZone.id);
@@ -1599,6 +1668,7 @@ function boot(host: HTMLElement): () => void {
     if (S.mode !== 'play' || !d || !villaStore.owns(id)) return false;
     const p = d.spawn;
     refuel.on = false;
+    recovery.reset();
     Object.assign(S, { x: p.x, z: p.z, yaw: p.yaw, vx: 0, vz: 0, speed: 0, vf: 0, vl: 0, steer: 0, steerN: 0, grip: spec.grip, throttle: 0, parking: false, skid: 0, hs: 0 });
     S.gy = city.groundH(p.x, p.z); S.pitch = 0;
     S.camYaw = S.yaw;
@@ -1619,7 +1689,12 @@ function boot(host: HTMLElement): () => void {
     const nearGas = S.mode === 'play' && !S.onFoot && (inGasStation(S.x, S.z) || atStop);
     let key = '', html = '', edge = 'rgba(45,212,191,.6)', glow = 'rgba(45,212,191,.35)';
     const E = '<b style="color:#fbbf24">[E]</b>';
-    if (villaZone) {
+    rentalZone = S.mode === 'play' && nearRentalBooth(act.x, act.z) && !recovery.holds;
+    if (rentalZone) {
+      key = 'rental';
+      html = `Press ${E} · <b style="color:#fdba74">DUNES 4X4 RENTALS</b> · 65 – 85 CC`;
+      edge = 'rgba(251,146,60,.7)'; glow = 'rgba(249,115,22,.38)';
+    } else if (villaZone) {
       const owned = villaStore.owns(villaZone.id);
       key = `v${villaZone.id}${owned ? 'o' : ''}`;
       html = owned
@@ -1685,6 +1760,38 @@ function boot(host: HTMLElement): () => void {
     if (renderer.domElement.style.cursor !== (S.onFoot ? 'grab' : 'default') && dragId < 0) renderer.domElement.style.cursor = S.onFoot ? 'grab' : 'default';
   }
 
+  /* ------------------------------------------------------------------ stuck / tow, rental 4x4 animation, Abu Fanous */
+  function updateRecovery(dt: number) {
+    recovery.update(dt, recoveryCtx());
+    player.position.y -= recovery.sink;
+    player.rotation.x += recovery.sink * 0.22;
+    player.rotation.z += recovery.wobble;
+    const r = ride.rental;
+    if (r) {
+      const spin = recovery.isStuck ? S.throttle * 14 : S.vf / r.wheelR;
+      for (const w of r.wheels) w.rotation.x -= spin * dt;
+      r.whips.update(clamp(-S.vl * 0.04 + S.steerN * S.speed * 0.004, -0.6, 0.6), 0.06 + clamp(S.vf * 0.011, -0.3, 0.6), performance.now() / 1000);
+    }
+  }
+  function abuBanner(text: string) {
+    const d = document.createElement('div');
+    d.className = 'pop';
+    d.style.cssText = 'color:#ffd36b;font-size:24px;white-space:nowrap;animation-duration:3.5s;text-shadow:0 0 16px #ff9d00,0 0 34px #ff7a00';
+    d.textContent = text;
+    $('centerPops').appendChild(d);
+    setTimeout(() => d.remove(), 3500);
+  }
+  function updateDunes(dt: number) {
+    rentalHub.update(act.x, act.z, ENV.lamp, performance.now() / 1000);
+    const ev = abu.update(dt, { hour: mod(time.t, 1) * 24, px: act.x, pz: act.z, pSpeed: S.onFoot ? walker.speed : S.speed, playing: S.mode === 'play', groundH: city.groundH });
+    if (ev?.type === 'sighted') toast('A LANTERN GLIDES OVER THE DUNES… DO YOU DARE FOLLOW?');
+    else if (ev?.type === 'vanished') {
+      sfx(audio, 'coin');
+      if (ev.reward) { economy.earn(ev.reward, 'abuFanous'); abuBanner(`DESERT LEGEND: ABU FANOUS (+${ev.reward} CC)`); }
+      else abuBanner('ABU FANOUS VANISHES INTO THE NIGHT…');
+    }
+  }
+
   /* ------------------------------------------------------------------ main loop */
   traffic.reset(S);
   let last = performance.now();
@@ -1706,12 +1813,14 @@ function boot(host: HTMLElement): () => void {
     applyCaveLight();
     city.setSignals(signalState(S.sigT).ns, signalState(S.sigT).ew);
     updatePlayer(dt);
+    updateRecovery(dt);
     updateFuel(dt);
     updateEffects(dt);
     updateWalker(dt);
     updatePeds(dt);
     updateTraffic(dt);
     updateWorld();
+    updateDunes(dt);
     updateCamera(dt);
     updateCockpit(dt);
     updatePrompt();

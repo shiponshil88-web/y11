@@ -9,7 +9,7 @@ import { Merge, type V3 } from './desertCamps';
 import { DesertTerrain } from './desertTerrain';
 import {
   DX1, DZ, PW, pwAt, MED, LANE_W, HWY_X0, PLAZA_X, PLAZA_R, REST, CAMP, zc, zcd, yRoad, hwyQ, restLocal, restWorld, sdBox,
-  terrainH, pavedDist, desertGroundH, sstep, DESERT_MAP, CAMP_L, campBlocked,
+  terrainH, pavedDist, desertGroundH, sstep, DESERT_MAP, CAMP_L, campBlocked, HUB,
 } from './desertCore';
 
 /**
@@ -231,6 +231,8 @@ export function buildDesert(
   /* ------------------------------------------------------------------ sand-drift shoulder barriers (concrete jersey walls half-buried by drifts) */
   const BAR_WIN: [number, number][] = [[650, 900], [1060, 1320], [1700, 1980], [2300, 2520], [2570, 2900], [3000, 3190]];
   const barLat = (xs: number) => pwAt(xs) + 1.0;
+  // south side (+1) stays open across the front of DUNES 4X4 RENTALS
+  const barStart = (xa: number, side: number) => (side > 0 && xa === 650 ? HUB.x1 + 6 : xa);
   {
     const conc = new THREE.MeshStandardMaterial({ color: 0xd9d2c4, roughness: 0.95, flatShading: true, side: THREE.DoubleSide });
     const sandMat = new THREE.MeshStandardMaterial({ color: 0xe2a868, roughness: 1, flatShading: false, side: THREE.DoubleSide, normalMap: terrain.material.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -258,8 +260,9 @@ export function buildDesert(
       return g;
     };
     for (const [xa, xb] of BAR_WIN) {
-      const i0 = idxOf(xa), i1 = Math.min(F.length - 1, idxOf(xb) + 1);
+      const i1 = Math.min(F.length - 1, idxOf(xb) + 1);
       for (const side of [1, -1]) {
+        const i0 = idxOf(barStart(xa, side));
         cg.push(sweep(side, i0, i1, side > 0 ? prof : prof.slice().reverse(), 'conc'));
         sg.push(sweep(side, i0, i1, side > 0 ? driftProf : driftProf.map(([o, h]) => [o, h] as [number, number]), 'sand'));
       }
@@ -269,6 +272,7 @@ export function buildDesert(
     // cat-eye reflector studs on top of the barriers: amber, 12 m apart
     const refl = new THREE.MeshBasicMaterial({ color: 0xffc040 }), rg: THREE.BufferGeometry[] = [];
     for (const [xa, xb] of BAR_WIN) for (let xs = xa + 4; xs < xb; xs += 12) for (const side of [1, -1]) {
+      if (xs < barStart(xa, side)) continue;
       const f = frameAt(xs), lat = side * barLat(xs);
       const b = new THREE.BoxGeometry(0.3, 0.1, 0.16); b.rotateY(Math.atan2(-f.nz, f.nx)); b.translate(f.x + f.nx * lat, f.y + 0.88, f.z + f.nz * lat); rg.push(b);
     }
@@ -291,7 +295,7 @@ export function buildDesert(
         }
         // jersey barriers
         for (const [xa, xb] of BAR_WIN) {
-          const dx = Math.max(xa - q.xs, q.xs - xb, 0);
+          const dx = Math.max(barStart(xa, q.lat > 0 ? 1 : -1) - q.xs, q.xs - xb, 0);
           if (dx < 6) d = Math.min(d, Math.hypot(dx, al - barLat(q.xs)) - 0.42);
         }
       }

@@ -69,6 +69,12 @@ export const bridge = {
   /** React <-> engine hooks for the dealership overlay */
   ui: {
     openDealer: null as null | (() => void),
+    /** DUNES 4X4 RENTALS desk (set by React) + rental actions / stuck pop-up buttons (set by the engine) */
+    openRental: null as null | (() => void),
+    rent: null as null | ((id: string) => { ok: boolean; msg: string }),
+    returnCar: null as null | (() => void),
+    currentRental: null as null | (() => string | null),
+    recoveryKey: null as null | ((code: string) => void),
     /** equip + drive a car from the garage: spawns it in the dealership's delivery bay (set by the engine) */
     equip: null as null | ((id: string) => boolean),
     /** PALM GROVE VILLAS: open the purchase modal for a villa (set by React) */

@@ -15,6 +15,8 @@ import { drawVillaDistrict, drawGasPlot, drawHouseGlyph, drawPumpGlyph, villaCol
 import { villaStore, villaTag } from './game/villaStore';
 import DealerOverlay from './ui/DealerOverlay';
 import VillaOverlay from './ui/VillaOverlay';
+import RentalOverlay from './ui/RentalOverlay';
+import RecoveryHud from './ui/RecoveryHud';
 
 const Kbd = ({ children }: { children: React.ReactNode }) => (
   <kbd className="ml-1 px-1 rounded border border-cyan-400/40 text-cyan-300">{children}</kbd>
@@ -406,6 +408,7 @@ function MapOverlay({ onClose }: { onClose: () => void }) {
           haloT('GULF DESERT', toX(2050), toY(-1060), '#fdba74', fsI * 1.1);
           haloT('DESERT HIGHWAY ▸', toX(1180), toY(-70), '#fde68a', Math.max(9, fsI * 0.6));
           natPin(DM.pin.x, DM.pin.z, DM.pin.name, DM.pin.sub, '#fbbf24', 'rgba(40,24,6,.92)', DESERT_COL, (x, y, s) => drawHighwayGlyph(ctx, x, y, s));
+          natPin(DM.rental.x, DM.rental.z, DM.rental.name, DM.rental.sub, '#fb923c', 'rgba(48,20,4,.92)', '#fdba74', (x, y, s) => { ctx.fillStyle = '#fdba74'; ctx.font = `900 ${s * 1.1}px Orbitron, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('4X4', x, y); });
           natPin(DM.rest.x, DM.rest.z, DM.rest.name, DM.rest.sub, '#10b981', 'rgba(4,28,20,.92)', '#a7f3d0', (x, y, s) => drawPumpGlyph(ctx, x, y, s));
           natPin(DM.camp.x, DM.camp.z, DM.camp.name, DM.camp.sub, CAMP_COL, 'rgba(40,18,4,.92)', '#fed7aa', (x, y, s) => drawMajlisGlyph(ctx, x, y, s));
           for (const dn of DM.dunes) natPin(dn.x, dn.z, dn.name, dn.sub, '#f59e0b', 'rgba(40,24,6,.92)', DUNE_COL, (x, y, s) => drawDuneGlyph(ctx, x, y, s));
@@ -714,6 +717,15 @@ export default function App() {
     setVillaOpen(id);
     if (id === null) (document.activeElement as HTMLElement | null)?.blur?.();
   }, []);
+  // DUNES 4X4 RENTALS desk (E at the booth)
+  const [rentalOpen, setRentalOpen] = useState(false);
+  const rentalOpenRef = useRef(false);
+  const setRental = useCallback((v: boolean) => {
+    rentalOpenRef.current = v;
+    bridge.paused = v;
+    setRentalOpen(v);
+    if (!v) (document.activeElement as HTMLElement | null)?.blur?.();
+  }, []);
   const setMap = useCallback((v: boolean) => {
     mapOpenRef.current = v;
     bridge.paused = v; // freezes the simulation while the map is up
@@ -727,8 +739,9 @@ export default function App() {
   useEffect(() => {
     bridge.ui.openDealer = () => { if (bridge.playing && !mapOpenRef.current) setDealer(true); };
     bridge.ui.openVilla = (id) => { if (bridge.playing && !mapOpenRef.current && !dealerOpenRef.current) setVilla(id); };
-    return () => { bridge.ui.openDealer = null; bridge.ui.openVilla = null; };
-  }, [setDealer, setVilla]);
+    bridge.ui.openRental = () => { if (bridge.playing && !mapOpenRef.current && !dealerOpenRef.current) setRental(true); };
+    return () => { bridge.ui.openDealer = null; bridge.ui.openVilla = null; bridge.ui.openRental = null; };
+  }, [setDealer, setVilla, setRental]);
 
   // M toggles the full-screen map, Esc closes it
   useEffect(() => {
@@ -736,6 +749,10 @@ export default function App() {
       if (e.repeat) return;
       if (villaOpenRef.current !== null) { // villa deed: Esc / E closes it (Enter buys, handled by the overlay)
         if (e.code === 'Escape' || e.code === 'KeyE') setVilla(null);
+        return;
+      }
+      if (rentalOpenRef.current) { // rental desk: Esc / E closes it (and the same key press must not re-open it)
+        if (e.code === 'Escape' || e.code === 'KeyE') { e.stopImmediatePropagation(); setRental(false); }
         return;
       }
       if (dealerOpenRef.current) { // showroom UI: Esc / E closes it, everything else is ignored
@@ -752,7 +769,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       bridge.paused = false;
     };
-  }, [setMap, setDealer, setVilla]);
+  }, [setMap, setDealer, setVilla, setRental]);
 
   return (
     <>
@@ -883,6 +900,8 @@ export default function App() {
 
       {mapOpen && <MapOverlay onClose={() => setMap(false)} />}
       {dealerOpen && <DealerOverlay onClose={() => setDealer(false)} />}
+      {rentalOpen && <RentalOverlay onClose={() => setRental(false)} />}
+      {!mapOpen && !rentalOpen && !dealerOpen && villaOpen === null && <RecoveryHud />}
       {villaOpen !== null && <VillaOverlay id={villaOpen} onClose={() => setVilla(null)} />}
 
       {/* start overlay */}
@@ -895,6 +914,7 @@ export default function App() {
           WASD / ARROWS drive · S when stopped = reverse · SPACE handbrake drift<br />
           C camera (chase · hood · LHD cockpit · far) · F exit / enter car · M map · V reset to lane · time runs on its own: 1 real hour = 1 in-game day<br />
           <span className="text-amber-300">PINE FOREST OFF-ROAD: 6 open guardrail gaps lead onto 2 dirt trails &amp; the mountain switchbacks · step out (F) anywhere in the forest, trails or mountains and press G to pitch camp &amp; light a fire (3 camps max · G near a camp packs it up)</span><br />
+          <span className="text-amber-300">DUNES 4X4 RENTALS [E] where the highway meets the sand · stuck? [X] self-recovery or [H] tow truck · after 21:00 watch the dunes for a lantern</span>
           <span className="text-orange-300">GULF DESERT: the DESERT HIGHWAY leaves the east end of the central avenue · 4 lanes, amber streetlamps, DESERT STOP fuel &amp; rest · leave the tarmac to dune-bash &amp; drift (golden sand plumes) · step out (F) anywhere on the dunes and press G to set up a Gulf Desert Camp (3 max) · hold SPACE to throw long HAJWALA drifts across the 32 m wide highway (skid marks + tyre smoke) · AL BADAYER DESERT CAMP (Majlis tent, bonfire, BBQ, 4x4 parking) lies in a dune valley just south of the highway</span><br />
           Drive west to the open sunset beach &amp; pier · take the CONNECTOR HIGHWAY (2nd ST, west) over the SUSPENSION BRIDGE to the PINE FOREST HIGHWAY · above 120 km/h the car starts to shake<br />
           U import your music · P play / pause · N next track (N = mute when no music is loaded · Shift+N always mutes)<br />
