@@ -1,3 +1,4 @@
+import { makePaint } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -42,8 +43,8 @@ export interface City {
   obstacles: Obstacle[];
   /** height of the drivable ground (road = 0, sidewalk / median = CURB_H, smooth bevel ramps between) */
   groundH: (x: number, z: number) => number;
-  laneMat: THREE.MeshBasicMaterial;
-  yellowMat: THREE.MeshBasicMaterial;
+  laneMat: THREE.MeshStandardMaterial;
+  yellowMat: THREE.MeshStandardMaterial;
   facadeMats: THREE.MeshStandardMaterial[];
   signMats: THREE.MeshStandardMaterial[];
   neonMats: THREE.MeshStandardMaterial[];
@@ -374,19 +375,19 @@ export function buildCity(scene: THREE.Scene, skyEnv: THREE.Texture): City {
     arrow('S', px, pz, tx / tl, tz / tl);
   }
 
-  const laneMat = new THREE.MeshBasicMaterial({
-    color: 0xe5e7eb, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  const paint = (color: number) => makePaint(new THREE.MeshStandardMaterial({
+    color, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
-  });
-  const yellowMat = new THREE.MeshBasicMaterial({
-    color: 0xf5c518, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
-  });
+  }));
+  const laneMat = paint(0xd6d8dc);
+  const yellowMat = paint(0xf5c518);
   const wm = new THREE.Mesh(white.build(), laneMat);
   wm.renderOrder = 3;
+  wm.receiveShadow = true;
   wm.frustumCulled = false;
   const ym = new THREE.Mesh(yellow.build(), yellowMat);
   ym.renderOrder = 3;
+  ym.receiveShadow = true;
   ym.frustumCulled = false;
   root.add(wm, ym);
 

@@ -3,7 +3,7 @@ import { makeCanvas, mulberry32, rr, rpick, type Rng } from './math';
 import { glowTex } from './shared';
 
 /**
- * Times Square / Shibuya style LED advertising: vivid multi-colour procedural ad slides that flip every few seconds,
+ * Times Square style LED advertising: vivid multi-colour procedural ad slides that flip every few seconds,
  * scrolling ticker strips that wrap around tower facades, and coloured light spill on the road at every junction.
  */
 export type LedKind = 'wide' | 'tall' | 'wrap';
@@ -34,9 +34,9 @@ const PALETTES = [
 ];
 const BRANDS = [
   'NEON COLA', 'HYPER', 'SHIBUYA 109', 'TOKYO BEAT', 'SKYPAY', 'MEGA SALE', 'NOVA PHONE', 'STREAM+', 'RAMEN KING',
-  'DREAMLIFE', '東京ネオン', 'カラオケ館', '渋谷 LIVE', 'ラーメン王', 'TURBO', 'PIXEL WORLD', 'BLOOM', 'AIRWAVE', 'MOONLIGHT', 'GLITCH FM', 'KAIJU TOYS', 'ELECTRA',
+  'DREAMLIFE', 'NEON CITY', 'KARAOKE CLUB', 'SKYLINE LIVE', 'NOODLE BAR', 'TURBO', 'PIXEL WORLD', 'BLOOM', 'AIRWAVE', 'MOONLIGHT', 'GLITCH FM', 'KAIJU TOYS', 'ELECTRA',
 ];
-const TAGS = ['新発売', '今夜限定', 'LIVE NOW', '50% OFF', 'NEW DROP', 'TONIGHT 9PM', 'TRY IT FREE', 'LIMITED', 'WORLD TOUR', 'OPEN 24H', 'FEEL THE BEAT'];
+const TAGS = ['JUST DROPPED', 'TONIGHT ONLY', 'LIVE NOW', '50% OFF', 'NEW DROP', 'TONIGHT 9PM', 'TRY IT FREE', 'LIMITED', 'WORLD TOUR', 'OPEN 24H', 'FEEL THE BEAT'];
 
 type Ctx = CanvasRenderingContext2D;
 const FONT = '"Orbitron","Segoe UI",Arial,sans-serif';

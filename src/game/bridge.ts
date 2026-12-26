@@ -1,3 +1,4 @@
+import { makePaint } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BR, DECK, CONN_Z, GANTRY, deckY } from './route';
@@ -37,8 +38,8 @@ export function buildBridge(root: THREE.Group): Bridge {
   const darkConc = new THREE.MeshStandardMaterial({ color: 0xa9a393, roughness: 0.95, side: THREE.DoubleSide });
   const steel = new THREE.MeshStandardMaterial({ color: 0x8c99a8, roughness: 0.42, metalness: 0.3 });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x59616d, roughness: 0.6, metalness: 0.3 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const white = makePaint(new THREE.MeshStandardMaterial({ color: 0xd6d8dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const yellow = makePaint(new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   const lampMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, emissive: 0xffc46b, emissiveIntensity: 0.2 });
   const beaconMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2a1a, emissiveIntensity: 1 });
 

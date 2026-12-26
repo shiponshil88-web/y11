@@ -1,3 +1,4 @@
+import { makePaint } from './matte';
 import { applyAsphalt } from './roadMat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -149,8 +150,8 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
   const G = { warm: glowMat(0xffc070), pool: glowMat(0x38d8ff), street: glowMat(0xffb35c) };
   const asphalt = applyAsphalt(roadMat.clone(), { mode: 'plain' });
   asphalt.polygonOffset = true; asphalt.polygonOffsetFactor = -1; asphalt.polygonOffsetUnits = -2; asphalt.side = THREE.DoubleSide;
-  const markWhite = new THREE.MeshBasicMaterial({ color: 0xe5e7eb, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
-  const markYellow = new THREE.MeshBasicMaterial({ color: 0xf5c518, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+  const paint = (color: number) => makePaint(new THREE.MeshStandardMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
+  const markWhite = paint(0xd6d8dc), markYellow = paint(0xf5c518);
 
   const solid = new Bucket(), flat = new Bucket(), emit = new Bucket(), glow = new Bucket();
   const palms: PalmSpot[] = [];
@@ -237,6 +238,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
   }
   for (const [b, mat] of [[mW, markWhite], [pW, markWhite], [mY, markYellow], [pY, markYellow]] as [MarkBuilder, THREE.Material][]) {
     const m = new THREE.Mesh(b.build(), mat);
+    m.receiveShadow = true;
     m.renderOrder = 3; m.frustumCulled = false;
     group.add(m);
   }
@@ -510,7 +512,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
   const unsub = villaStore.subscribe(refresh);
 
   const update = (e: VillaEnv) => {
-    const { lamp: l, win, lane, t } = e;
+    const { lamp: l, win, t } = e;
     VM.update(l, e.dayF);
     M.glass.emissiveIntensity = 0.04 + win * 0.95;
     M.warm.emissiveIntensity = 0.12 + l * 3.4;
@@ -519,7 +521,6 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     M.concrete.emissiveIntensity = l * 0.05;
     M.wall.emissiveIntensity = l * 0.045;
     G.warm.opacity = l * 0.55; G.pool.opacity = l * 0.5; G.street.opacity = l * 0.5;
-    markWhite.color.setScalar(lane); markYellow.color.setScalar(lane * 0.95);
     // furniture culling: interiors are built lazily when you get near and hidden again beyond 45 m (zero dynamic lights anywhere)
     if (e.px !== undefined && e.pz !== undefined) {
       for (const it of interiors) {

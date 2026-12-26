@@ -1,3 +1,4 @@
+import { makePaint } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { samples, terrainH } from './route';
@@ -108,8 +109,8 @@ export function buildOffroad(root: THREE.Group): Offroad {
   const asphaltMat = applyAsphalt(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { mode: 'ribbon', latScale: 5, lanes: [2.1] });
   const plainAsphalt = applyAsphalt(asphaltMat.clone(), { mode: 'plain' });
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x8c8374, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4ef, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const whiteMat = makePaint(new THREE.MeshStandardMaterial({ color: 0xd6d8dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const yellowMat = makePaint(new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   const road = MTN_ROAD.pts as PathPt[];
   const RY = -0.26;
   {

@@ -1,3 +1,4 @@
+import { makeMatte } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CURB_H, GAS } from './config';
@@ -102,7 +103,7 @@ export function buildGasStation(root: THREE.Group, obstacles: Obstacle[], skyEnv
   const M = {
     lawn: std({ color: 0x2f6b3d, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
     slab: std({ color: 0xaeb2b9, roughness: 0.9, envMapIntensity: 0.15 }),
-    asphalt: std({ color: 0x2f333c, roughness: 0.92, envMapIntensity: 0.1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }),
+    asphalt: makeMatte(std({ color: 0x2f333c, roughness: 0.92, envMapIntensity: 0.1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })),
     white: std({ color: 0xf4f5f7, roughness: 0.5, envMapIntensity: 0.4, emissive: 0xffe9c4, emissiveIntensity: 0 }),
     dark: std({ color: 0x242830, roughness: 0.6, metalness: 0.3, envMapIntensity: 0.3 }),
     island: std({ color: 0xcfd2d8, roughness: 0.85 }),

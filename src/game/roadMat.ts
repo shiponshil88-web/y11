@@ -1,15 +1,17 @@
 import * as THREE from 'three';
+import { makeMatte } from './matte';
 import { mulberry32 } from './math';
 
 /**
  * Unified PBR asphalt for every paved road.
  *  - dark charcoal tarmac (#12161e) with a procedural aggregate normal map (normalScale 0.65)
- *  - procedural roughnessMap: 0.88 coarse matte grain vs 0.48 worn tyre tracks, damp sheen at night
+ *  - procedural roughnessMap: 0.88 coarse matte grain vs 0.48 worn tyre tracks, strictly matte by day, damp sheen at night
  *  - everything is sampled in WORLD space, so road meshes keep their own geometry / UV layouts
  *  - city avenues additionally get analytic streetlamp + billboard reflections stretched down the wet tyre paths
  */
 export const roadUniforms = {
   uWet: { value: 0 },
+  uDay: { value: 1 }, // 1 = daylight (strictly matte), 0 = night (wet reflective)
   uLampRefl: { value: 0 },
   uNeonRefl: { value: 0 },
 };
@@ -69,7 +71,7 @@ export interface AsphaltOpts {
 }
 
 const PARS = /* glsl */ `
-  uniform float uWet; uniform float uLampRefl; uniform float uNeonRefl;
+  uniform float uWet; uniform float uLampRefl; uniform float uNeonRefl; uniform float uDay;
   uniform vec3 uLanes; uniform vec2 uLat;
   varying vec3 vRoadW; varying vec2 vRoadUv;
   float rdHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -118,7 +120,7 @@ const MAP = /* glsl */ `
 const ROUGH = /* glsl */ `
   float rdRough = mix(0.88 + (rdA.g - 0.5) * 0.18, 0.48 + (rdA.g - 0.5) * 0.08, rdTrack);
   rdRough -= uWet * (0.07 + rdPuddle * (0.14 + 0.1 * rdTrack));
-  float roughnessFactor = clamp(rdRough, 0.24, 0.95);
+  float roughnessFactor = mix(clamp(rdRough, 0.24, 0.95), roughness, uDay);
 `;
 
 const NORMAL = /* glsl */ `
@@ -135,7 +137,7 @@ const NORMAL = /* glsl */ `
 const REFLECT = /* glsl */ `
   #include <emissivemap_fragment>
   #if ROAD_MODE == 0
-  if (uLampRefl > 0.01) {
+  if (uLampRefl > 0.01 && uDay < 0.99) {
     vec3 rdV = normalize(vRoadW - cameraPosition);
     vec3 rdWN = inverseTransformDirection(normal, viewMatrix);
     vec3 rdR = reflect(rdV, rdWN);
@@ -179,9 +181,8 @@ export function applyAsphalt(mat: THREE.MeshStandardMaterial, opts: AsphaltOpts)
   mat.normalMap = tx.normal;
   mat.normalScale.set(0.65, 0.65);
   mat.roughnessMap = tx.rough;
-  mat.roughness = 1;
-  mat.metalness = 0;
-  mat.customProgramCacheKey = () => `asphalt-pbr-${mode}`;
+  makeMatte(mat); // roughness / metalness / envMapIntensity / emissive
+  mat.customProgramCacheKey = () => `asphalt-daymatte-${mode}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, roadUniforms, { uLanes, uLat });
     sh.vertexShader = sh.vertexShader

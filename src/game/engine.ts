@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GradeShader } from './grade';
+import { setMatteEnv, updateMatte } from './matte';
 import { createIBL } from './ibl';
 import { roadUniforms } from './roadMat';
 import { treeView } from './trees';
@@ -79,15 +80,15 @@ function boot(host: HTMLElement): () => void {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(innerWidth, innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 0.82;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // refreshed once per frame
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#38bdf8');
-  scene.fog = new THREE.FogExp2('#a9d7ec', 0.00085);
+  scene.background = new THREE.Color('#6fb4ee');
+  scene.fog = new THREE.FogExp2('#6a9fd0', 0.00034);
 
   const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.4, 750);
   scene.add(camera);
@@ -96,8 +97,8 @@ function boot(host: HTMLElement): () => void {
   composer.renderTarget1.samples = 2;
   composer.renderTarget2.samples = 2;
   composer.addPass(new RenderPass(scene, camera));
-  // selective emissive bloom: only HDR energy above the 0.88 luminance threshold glows (sun glints, headlights, city lights)
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.5, 0.88);
+  // selective emissive bloom: only HDR energy above the 0.98 luminance threshold glows (sun glints, headlights, city lights)
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.5, 0.98);
   composer.addPass(bloom);
   // cinematic grade (warm highlights / cool shadows / contrast) in linear HDR, then ACES tone-mapping in the OutputPass
   const grade = new ShaderPass(GradeShader);
@@ -189,7 +190,7 @@ function boot(host: HTMLElement): () => void {
           float dens2 = smoothstep(0.50, 0.86, n2) * 0.42;
           float dens = clamp(dens1 + dens2 * (1.0 - dens1), 0.0, 1.0) * above;
 
-          vec3 litD = vec3(1.08, 1.08, 1.10), shD = vec3(0.50, 0.62, 0.80);
+          vec3 litD = vec3(0.90, 0.92, 0.95), shD = vec3(0.50, 0.62, 0.80);
           vec3 litS = vec3(1.75, 0.95, 0.38), shS = vec3(0.62, 0.13, 0.26);
           vec3 litN = vec3(0.26, 0.30, 0.50), shN = vec3(0.045, 0.055, 0.14);
           vec3 lc = litD * wD + litS * wS + litN * wN, sc = shD * wD + shS * wS + shN * wN;
@@ -263,10 +264,11 @@ function boot(host: HTMLElement): () => void {
   /* ------------------------------------------------------------------ city */
   // image-based lighting from the live sky: assigned to the scene and shared by every explicit envMap
   const ibl = createIBL(renderer, {
-    top: new THREE.Color('#38bdf8'), hor: new THREE.Color('#bfe8f8'), sun: new THREE.Color('#fff3dc'),
+    top: new THREE.Color('#1565d8'), hor: new THREE.Color('#6fb4ee'), sun: new THREE.Color('#fff3dc'),
     sunDir: new THREE.Vector3(0.2, 0.9, 0.4), sunGlow: 0.3, star: 0, neon: 0.22,
   });
   scene.environment = ibl.texture;
+  setMatteEnv(ibl.texture); // must precede buildCity: road materials pick it up
   const city: City = buildCity(scene, ibl.texture);
 
   /* ------------------------------------------------------------------ player + traffic */
@@ -347,7 +349,7 @@ function boot(host: HTMLElement): () => void {
     star: number; sunGlow: number; fogFar: number; lane: number; tail: number;
   };
   const KEYS: Record<string, Key> = {
-    day: { top: C('#38bdf8'), hor: C('#bfe8f8'), fog: C('#a9d7ec'), sun: C('#fff3dc'), hemiSky: C('#cfe8ff'), hemiGnd: C('#6b7280'),
+    day: { top: C('#1565d8'), hor: C('#6fb4ee'), fog: C('#6a9fd0'), sun: C('#fff3dc'), hemiSky: C('#cfe8ff'), hemiGnd: C('#6b7280'),
       sunI: 3.4, hemiI: 1.7, elev: 1.0, neon: 0.22, win: 0.05, lamp: 0, head: 0.2, glow: 0.05, star: 0, sunGlow: 0.3, fogFar: 540, lane: 0.9, tail: 0.8 },
     sunset: { top: C('#311042'), hor: C('#f97316'), fog: C('#8a3b4e'), sun: C('#ffb347'), hemiSky: C('#fb923c'), hemiGnd: C('#311042'),
       sunI: 2.5, hemiI: 1.1, elev: 0.1, neon: 1.7, win: 0.9, lamp: 0.85, head: 1.7, glow: 0.55, star: 0.15, sunGlow: 1.5, fogFar: 440, lane: 0.7, tail: 1.8 },
@@ -617,7 +619,6 @@ function boot(host: HTMLElement): () => void {
     moonDay = Math.floor(Date.now() / (CYCLE_SECONDS * 1000));
   }
   updateTime(0); // start on the wall-clock time immediately
-  const yellowBase = new THREE.Color(0xf5c518);
   const HAZE = new THREE.Color(1.0, 0.8, 0.58), hazeTmp = new THREE.Color();
   let campClock = performance.now();
   function applyEnvironment() {
@@ -632,7 +633,7 @@ function boot(host: HTMLElement): () => void {
     (scene.background as THREE.Color).copy(ENV.hor);
     scene.fog!.color.copy(ENV.fog);
     // light exponential haze, never denser than 0.0010 outdoors
-    (scene.fog as THREE.FogExp2).density = Math.min(0.001, 0.44 / ENV.fogFar);
+    (scene.fog as THREE.FogExp2).density = Math.min(0.001, 0.44 / ENV.fogFar) * 0.4;
 
     hemi.color.copy(ENV.hemiSky); hemi.groundColor.copy(ENV.hemiGnd); hemi.intensity = ENV.hemiI * 0.72; // the rest of the ambient now comes from the sky IBL
     sun.color.copy(ENV.sun); sun.intensity = ENV.sunI;
@@ -661,6 +662,10 @@ function boot(host: HTMLElement): () => void {
 
     // windows, neon, lamps
     const dayF = clamp((ENV.elev + 0.1) / 0.5, 0, 1);
+    // 35 % less direct + hemisphere light in daytime, easing back to full strength after dark
+    const dayDim = 1 - 0.35 * dayF;
+    sun.intensity *= dayDim;
+    hemi.intensity *= dayDim;
     for (const m of city.facadeMats) { m.emissiveIntensity = ENV.win; m.envMapIntensity = 1.0 + 0.5 * (1 - dayF); }
     // golden-hour factor: peaks while the sun sits low in the west
     const sunset = clamp(1 - Math.abs(ENV.elev - 0.07) / 0.3, 0, 1) * (hr > 12 ? 1 : 0.4);
@@ -670,6 +675,8 @@ function boot(host: HTMLElement): () => void {
     roadUniforms.uWet.value = clamp(ENV.lamp, 0, 1) * 0.8;
     roadUniforms.uLampRefl.value = ENV.lamp;
     roadUniforms.uNeonRefl.value = clamp(ENV.neon / 3.2, 0, 1);
+    roadUniforms.uDay.value = dayF;
+    updateMatte(dayF);
     city.volumetrics.update(performance.now() / 1000, ENV.lamp, ENV.neon, sunset, sunDir, (scene.fog as THREE.FogExp2).density);
     const nowMs = performance.now();
     city.signMats.forEach((m, i) => {
@@ -708,9 +715,6 @@ function boot(host: HTMLElement): () => void {
     playerTailMat.emissiveIntensity = ENV.tail + ((braking || (keys.Space && !S.onFoot)) && S.mode === 'play' ? 2.5 : 0);
     underMats.forEach((m) => (m.opacity = 0.06 + ENV.glow * 0.85));
     beamMat.opacity = clamp(ENV.head / 3.5, 0, 1) * 0.75;
-    const laneF = ENV.lane;
-    city.laneMat.color.setScalar(laneF);
-    city.yellowMat.color.copy(yellowBase).multiplyScalar(laneF / 0.9);
   }
 
   /* underground: the sun is gone, the character is lit by the pink glow and the distance fades into dark rock */

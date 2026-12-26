@@ -63,7 +63,7 @@ function cylBetween(a: THREE.Vector3, b: THREE.Vector3, r: number, seg = 6): THR
 
 export function buildDesert(
   root: THREE.Group, obstacles: Obstacle[],
-  opts: { laneMat: THREE.MeshBasicMaterial; yellowMat: THREE.MeshBasicMaterial },
+  opts: { laneMat: THREE.MeshStandardMaterial; yellowMat: THREE.MeshStandardMaterial },
 ): Desert {
   const group = new THREE.Group(); group.name = 'desert'; root.add(group);
   const terrain = new DesertTerrain(group);
@@ -149,7 +149,10 @@ export function buildDesert(
     // rumble / lane-edge studs: small reflective bars on the shoulders every 6 m
     const wm = mergeGeometries(wg.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { for (const n of Object.keys(g.attributes)) if (n !== 'position') g.deleteAttribute(n); return g; }), false)!;
     const ym = mergeGeometries(yg.map((g) => { const t = g.toNonIndexed(); for (const n of Object.keys(t.attributes)) if (n !== 'position') t.deleteAttribute(n); return t; }), false)!;
-    group.add(new THREE.Mesh(wm, whiteMat), new THREE.Mesh(ym, yellowMat));
+    wm.computeVertexNormals(); ym.computeVertexNormals();
+    const wMesh = new THREE.Mesh(wm, whiteMat), yMesh = new THREE.Mesh(ym, yellowMat);
+    wMesh.receiveShadow = yMesh.receiveShadow = true;
+    group.add(wMesh, yMesh);
   }
 
   /* ------------------------------------------------------------------ tall overhead amber streetlamps */

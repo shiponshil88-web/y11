@@ -1,3 +1,4 @@
+import { makeMatte } from './matte';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -104,7 +105,7 @@ export function buildDealership(root: THREE.Group, obstacles: Obstacle[], skyEnv
     chrome: std({ color: 0xdfe5ec, roughness: 0.2, metalness: 0.9, envMapIntensity: 1 }),
     glass: std({ color: 0x8fc4dc, roughness: 0.05, metalness: 0.7, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1, emissive: 0xbfe8ff, emissiveIntensity: 0.02 }),
     floor: new THREE.MeshPhysicalMaterial({ map: floorTex, roughness: 0.4, metalness: 0.1, clearcoat: 0.35, clearcoatRoughness: 0.25, envMap: skyEnv, envMapIntensity: 0.18, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
-    lot: std({ color: 0x2a2e37, roughness: 0.95, envMapIntensity: 0.1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+    lot: makeMatte(std({ color: 0x2a2e37, roughness: 0.95, envMapIntensity: 0.1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })),
     white: std({ color: 0xf2f4f7, roughness: 0.25, metalness: 0.05, envMapIntensity: 0.6 }),
     stone: std({ color: 0x15171c, roughness: 0.18, metalness: 0.2, envMapIntensity: 0.8 }),
     walnut: std({ color: 0x5a3a24, roughness: 0.55, envMapIntensity: 0.3 }),

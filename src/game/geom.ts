@@ -154,6 +154,7 @@ export class MarkBuilder {
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.computeVertexNormals(); // markings are lit (matte paint)
     return g;
   }
 }

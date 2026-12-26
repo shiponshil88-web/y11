@@ -1,3 +1,4 @@
+import { makePaint } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HW, BR, samples, BULB, ISLAND, terrainH, naturalH, queryRoute, farDist } from './route';
@@ -169,8 +170,8 @@ export function buildForest(root: THREE.Group): Forest {
   const asphaltMat = applyAsphalt(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { mode: 'ribbon', latScale: 5, lanes: [2.1, 5.7] });
   const plainAsphalt = applyAsphalt(asphaltMat.clone(), { mode: 'plain' });
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x8a8272, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4ef, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const whiteMat = makePaint(new THREE.MeshStandardMaterial({ color: 0xd6d8dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const yellowMat = makePaint(new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   {
     const road = new THREE.Mesh(ribbon(rp, (i) => -samples[i].hwP, (i) => samples[i].hwP, 0.02, 5, i0), asphaltMat);
     road.receiveShadow = true; grp.add(road);
