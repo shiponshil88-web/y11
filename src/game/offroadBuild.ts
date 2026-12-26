@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { samples, terrainH } from './route';
-import { ribbon, asphaltCanvasTex, type PathPt } from './sweep';
+import { ribbon, type PathPt } from './sweep';
 import { makeCanvas, mulberry32 } from './math';
+import { applyAsphalt } from './roadMat';
 import type { Capsule } from './colliders';
 import {
   DIRT_TRACKS, MTN_ROAD, PADS, GAPS, GAP_HALF, MT_HW, SUMMIT_PAD, padY, mtnRise, mtnRoadDist, MT,
@@ -104,7 +105,8 @@ export function buildOffroad(root: THREE.Group): Offroad {
   });
 
   /* ============================ mountain road: asphalt, verge, lines, guardrails */
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltCanvasTex(41), roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const asphaltMat = applyAsphalt(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { mode: 'ribbon', latScale: 5, lanes: [2.1] });
+  const plainAsphalt = applyAsphalt(asphaltMat.clone(), { mode: 'plain' });
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x8c8374, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4ef, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -137,7 +139,7 @@ export function buildOffroad(root: THREE.Group): Offroad {
       }
       geos.push(g);
     }
-    const m = new THREE.Mesh(mergeGeometries(geos, false)!, asphaltMat);
+    const m = new THREE.Mesh(mergeGeometries(geos, false)!, plainAsphalt);
     m.receiveShadow = true; m.renderOrder = 1;
     grp.add(m);
     // parking stall lines

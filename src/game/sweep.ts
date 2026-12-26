@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { makeCanvas, mulberry32 } from './math';
 
 /** position + normal only, non-indexed: any set of pieces can then be merged into one mesh */
 export const plain = (g: THREE.BufferGeometry) => {
@@ -87,24 +86,3 @@ export const boxAt = (x: number, y: number, z: number, w: number, h: number, d: 
   g.translate(x, y, z);
   return g;
 };
-
-/** asphalt: fine dark aggregate, no markings (all lines are real geometry) */
-export function asphaltCanvasTex(seed = 5, rep = 1): THREE.Texture {
-  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d')!;
-  const img = g.createImageData(S, S), d = img.data, r = mulberry32(seed);
-  for (let y = 0; y < S; y++)
-    for (let x = 0; x < S; x++) {
-      let v = 44 + (r() - 0.5) * 12 + Math.sin(x * 0.05 + Math.sin(y * 0.07) * 2) * 2;
-      const k = r();
-      if (k > 0.982) v += 34 + r() * 36; else if (k < 0.01) v -= 14;
-      const i = (y * S + x) * 4;
-      d[i] = v; d[i + 1] = v + 1; d[i + 2] = v + 4; d[i + 3] = 255;
-    }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(rep, rep);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}

@@ -1,3 +1,4 @@
+import { applyAsphalt } from './roadMat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Bucket } from './bucket';
@@ -146,7 +147,7 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10,
   });
   const G = { warm: glowMat(0xffc070), pool: glowMat(0x38d8ff), street: glowMat(0xffb35c) };
-  const asphalt = roadMat.clone();
+  const asphalt = applyAsphalt(roadMat.clone(), { mode: 'plain' });
   asphalt.polygonOffset = true; asphalt.polygonOffsetFactor = -1; asphalt.polygonOffsetUnits = -2; asphalt.side = THREE.DoubleSide;
   const markWhite = new THREE.MeshBasicMaterial({ color: 0xe5e7eb, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
   const markYellow = new THREE.MeshBasicMaterial({ color: 0xf5c518, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });

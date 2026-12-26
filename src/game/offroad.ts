@@ -7,6 +7,7 @@
  */
 import { samples, HW, BULB, ISLAND, terrainBase, naturalH, queryRoute, hooks } from './route';
 import { fbm, ridged } from './noise';
+import { erodeRegion } from './erosion';
 
 const ss = (a: number, b: number, v: number) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -269,10 +270,22 @@ function segDist(s: Seg, x: number, z: number) {
   return SD;
 }
 
+/* particle-based hydraulic + thermal erosion of the massif (built lazily on the first terrain query) */
+let erosionFn: ((x: number, z: number) => number) | null = null;
+export function mtnErosion(x: number, z: number): number {
+  if (x < MT.cx - 170 || x > MT.cx + 170 || z < MT.z0 - 600 || z > MT.z0 + 60) return 0;
+  erosionFn ??= erodeRegion(
+    MT.cx - 170, MT.z0 - 600, MT.cx + 170, MT.z0 + 60, 2.5,
+    (px, pz) => naturalH(px, pz) + mtnRise(px, pz),
+    (px, pz) => ss(2, 18, mtnRise(px, pz)),
+  );
+  return erosionFn(x, z);
+}
+
 /** terrain hook: mountain rise + trail / mountain-road benches + flat turnouts */
 function carve(x: number, z: number, hBase: number): number {
   if (x > ISLAND.xE + 30) return hBase;
-  let h = hBase + mtnRise(x, z);
+  let h = hBase + mtnRise(x, z) + mtnErosion(x, z);
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   let W = 0, num = 0, den = 0;
   for (let a = -1; a <= 1; a++)

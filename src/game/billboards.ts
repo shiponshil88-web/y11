@@ -34,9 +34,9 @@ const PALETTES = [
 ];
 const BRANDS = [
   'NEON COLA', 'HYPER', 'SHIBUYA 109', 'TOKYO BEAT', 'SKYPAY', 'MEGA SALE', 'NOVA PHONE', 'STREAM+', 'RAMEN KING',
-  'DREAMLIFE', 'TURBO', 'PIXEL WORLD', 'BLOOM', 'AIRWAVE', 'MOONLIGHT', 'GLITCH FM', 'KAIJU TOYS', 'ELECTRA',
+  'DREAMLIFE', '東京ネオン', 'カラオケ館', '渋谷 LIVE', 'ラーメン王', 'TURBO', 'PIXEL WORLD', 'BLOOM', 'AIRWAVE', 'MOONLIGHT', 'GLITCH FM', 'KAIJU TOYS', 'ELECTRA',
 ];
-const TAGS = ['LIVE NOW', '50% OFF', 'NEW DROP', 'TONIGHT 9PM', 'TRY IT FREE', 'LIMITED', 'WORLD TOUR', 'OPEN 24H', 'FEEL THE BEAT'];
+const TAGS = ['新発売', '今夜限定', 'LIVE NOW', '50% OFF', 'NEW DROP', 'TONIGHT 9PM', 'TRY IT FREE', 'LIMITED', 'WORLD TOUR', 'OPEN 24H', 'FEEL THE BEAT'];
 
 type Ctx = CanvasRenderingContext2D;
 const FONT = '"Orbitron","Segoe UI",Arial,sans-serif';
@@ -159,7 +159,7 @@ export function makeLedSet(seed = 777): LedSet {
   );
 
   const update = (t: number, neon: number) => {
-    const base = 0.8 + 0.3 * neon; // bright even at noon, blazing (and blooming) at night
+    const base = 0.85 + 0.17 * neon; // bright even at noon; at night the hottest pixels cross the bloom threshold without washing out
     for (let i = 0; i < all.length; i++) {
       const L = all[i];
       if (L.kind === 'wrap') {

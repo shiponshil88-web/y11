@@ -24,8 +24,10 @@ import {
 } from './geom';
 import {
   FACADE_VARIANTS, FACADE_TILE_H, FACADE_TILE_W, makeFacadeMaterial, makeSignMaterials, SIGNS, sidewalkTex,
-  helipadTex, makeSkyEnv, asphaltTex, ASPHALT_TILE,
+  helipadTex,
 } from './textures';
+import { applyAsphalt } from './roadMat';
+import { buildVolumetrics, type Volumetrics, type LampSpot, type BoardSpot } from './volumetrics';
 import { glowTex, type MallMapData, type DealerMapData, type VillaMapData, type GasMapData } from './shared';
 import { makeLedSet, WRAP_TILE_W, WRAP_H, type LedKind } from './billboards';
 
@@ -66,6 +68,8 @@ export interface City {
   beach: Beach;
   /** Bonnie's Puh: the pink cave entrance on the beach + the underground mine */
   cave: Cave;
+  /** additive light shafts (lamps / billboards / sunset) */
+  volumetrics: Volumetrics;
   /** GULF DESERT HIGHWAY + SAND DUNES (streamed dune terrain, highway, lamps, signs, rest stop, vegetation) */
   desert: Desert;
   /** NATURE EXPANSION part 1: connector highway + suspension bridge (lamps / beacons) + pine forest highway (chevron sheeting) */
@@ -78,12 +82,11 @@ export const V1 = RF - Math.sqrt(RHO_I * RHO_I - RF * RF);
 
 const toWorld = (nx: number, nz: number, sx: number, sz: number, u: number, v: number): Pt => [nx + sx * (W + u), nz + sz * (W + v)];
 
-export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): City {
+export function buildCity(scene: THREE.Scene, skyEnv: THREE.Texture): City {
   const rng: Rng = mulberry32(20240607);
   const root = new THREE.Group();
   scene.add(root);
   const obstacles: Obstacle[] = [];
-  const skyEnv = makeSkyEnv(renderer);
   const facadeMats = FACADE_VARIANTS.map((_, i) => makeFacadeMaterial(i, skyEnv));
   const signMats = makeSignMaterials();
   const FN = facadeMats.length;
@@ -110,15 +113,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   ground.receiveShadow = true;
   root.add(ground);
 
-  // dry, matte dark-charcoal asphalt: no reflections, no glare
-  // grain + aggregate speckles + tyre-wear tracks, used for colour and for micro-relief
-  const asphalt = asphaltTex();
+  // PBR asphalt (world-space): aggregate normal map, tyre-track roughness, damp night sheen + lamp reflections
   const roadSize = (RING_IN + 2) * 2;
-  asphalt.repeat.set(roadSize / ASPHALT_TILE, roadSize / ASPHALT_TILE);
-  asphalt.offset.set(0.5 - asphalt.repeat.x / 2, 0.5 - asphalt.repeat.y / 2); // tile centre (= avenue axis) on every avenue
-  const roadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: asphalt, bumpMap: asphalt, bumpScale: 0.04, roughness: 0.9, metalness: 0.02,
-  });
+  const roadMat = applyAsphalt(new THREE.MeshStandardMaterial(), { mode: 'city', lanes: [LANE_O[0], LANE_O[1], LANE_O[2]] });
   const road = new THREE.Mesh(new THREE.PlaneGeometry(roadSize, roadSize), roadMat);
   road.rotation.x = -Math.PI / 2;
   road.receiveShadow = true;
@@ -230,6 +227,8 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     return g;
   };
   const LAMP_A = [[42, 72], [128, 158]];
+  const lampSpots: LampSpot[] = [];
+  const boardSpots: BoardSpot[] = [];
 
   for (let i = 0; i < NODES; i++)
     for (let j = 0; j < NODES; j++)
@@ -265,6 +264,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
               poleGeos.push(boxG(axis === 0 ? 5.4 : 0.16, 0.16, axis === 0 ? 0.16 : 5.4, px + ax, 10.1, pz + az));
               const hx2 = axis === 0 ? s * 5.0 : 0, hz2 = axis === 0 ? 0 : s * 5.0;
               headGeos.push(boxG(axis === 0 ? 1.5 : 0.6, 0.2, axis === 0 ? 0.6 : 1.5, px + hx2, 9.95, pz + hz2));
+              lampSpots.push({ x: px + hx2, y: 9.85, z: pz + hz2 });
               const pool = new THREE.PlaneGeometry(17, 17);
               pool.rotateX(-Math.PI / 2);
               pool.translate(px + (axis === 0 ? s * 6.2 : 0), 0.09, pz + (axis === 0 ? 0 : s * 6.2));
@@ -431,6 +431,10 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const crownNeon: THREE.BufferGeometry[][] = [[], [], [], []];
   const signGeos: THREE.BufferGeometry[][] = signMats.map(() => []);
 
+  const seedAttr = (g: THREE.BufferGeometry, x: number, z: number) => {
+    const v = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+    g.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1));
+  };
   const winBox = (w: number, h: number, d: number, x: number, y0: number, z: number, mi: number) => {
     const g = new THREE.BoxGeometry(w, h, d);
     const uv = g.attributes.uv as THREE.BufferAttribute;
@@ -442,6 +446,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       uv.setXY(k, (uv.getX(k) * eu) / FACADE_TILE_W + ou, (uv.getY(k) * h) / FACADE_TILE_H + ov);
     }
     g.translate(x, y0 + h / 2, z);
+    seedAttr(g, x, z);
     facadeGeos[mi].push(g);
   };
   const winCyl = (r: number, h: number, x: number, y0: number, z: number, mi: number) => {
@@ -455,6 +460,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       uv.setXY(k, (uv.getX(k) * (Math.PI * 2 * r)) / FACADE_TILE_W + ou, (uv.getY(k) * h) / FACADE_TILE_H + ov);
     }
     g.translate(x, y0 + h / 2, z);
+    seedAttr(g, x, z);
     facadeGeos[mi].push(g);
   };
 
@@ -532,6 +538,12 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     else if (face === 2) { g.rotateY(Math.PI); g.translate(cx + along, y, cz - d / 2 - off); ledFrameGeos.push(boxG(bw + 1.2, bh + 1.2, 0.8, cx + along, y, cz - d / 2 - off + 0.45)); }
     else { g.rotateY(-Math.PI / 2); g.translate(cx - w / 2 - off, y, cz + along); ledFrameGeos.push(boxG(0.8, bh + 1.2, bw + 1.2, cx - w / 2 - off + 0.45, y, cz + along)); }
     ledGeos[mi].push(g);
+    // light spilling from the lower screens down to the street
+    if (y - bh / 2 < 26) {
+      const nx = face === 1 ? 1 : face === 3 ? -1 : 0, nz = face === 0 ? 1 : face === 2 ? -1 : 0;
+      const half = nx ? w / 2 : d / 2;
+      boardSpots.push({ x: cx + (nx ? nx * (half + off + 0.3) : along), y: y - bh / 2, z: cz + (nz ? nz * (half + off + 0.3) : along), nx, nz, w: bw });
+    }
   };
 
   /** scrolling ticker screen wrapped round all four sides of a tower */
@@ -819,6 +831,17 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   }
 
   facadeGeos.forEach((g, i) => mk(g, facadeMats[i], true, true));
+
+  /* volumetric light shafts: streetlamps, billboards, and sunset rays slanting through the avenue canyons */
+  const beamRng = mulberry32(5551);
+  const beamBases: { x: number; z: number }[] = [];
+  for (let i = 0; i < NODES; i++)
+    for (let k = 0; k < 9; k++)
+      // the sun sets due west: the east-west canyons stay open to it, a few rays also cross the north-south avenues
+      beamBases.push(k < 7
+        ? { x: rr(beamRng, -RING_IN + 60, RING_IN - 30), z: nodeZ(i) + rr(beamRng, -11, 11) }
+        : { x: nodeX(i) + rr(beamRng, -4, 12), z: rr(beamRng, -RING_IN + 30, RING_IN - 30) });
+  const volumetrics = buildVolumetrics(root, lampSpots, boardSpots, beamBases);
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x2a303b, roughness: 0.9 });
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x5b6475, roughness: 0.4, metalness: 0.7 });
   const beaconMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2020, emissiveIntensity: 1 });
@@ -860,7 +883,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   obstacles.push({ minx: forest.colliders.minx - 6, maxx: forest.colliders.maxx + 6, minz: forest.colliders.minz - 6, maxz: forest.colliders.maxz + 6, sd: forest.colliders.sd });
 
   /* GULF DESERT HIGHWAY + SAND DUNES east of the fringe ring (terrain is streamed around the camera) */
-  const desert = buildDesert(root, obstacles, { laneMat, yellowMat, roadTex: roadMat.map! });
+  const desert = buildDesert(root, obstacles, { laneMat, yellowMat });
 
   /* ------------------------------------------------------------------ drivable ground height */
   const kerb = (sd: number) => CURB_H * clamp(-sd / RAMP_W, 0, 1); // sd < 0 inside the slab outline
@@ -894,7 +917,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   return {
     obstacles, groundH, laneMat, yellowMat, facadeMats, signMats, neonMats,
-    lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update,
+    lampMat, poolMat, beaconMat, padMat, padLightMat, setSignals, updateLed: led.update, volumetrics,
     minimap: { blocks, islands, medians, parks, slips, beach: beach.map, mall: mall.map, dealer: dealer.map, villas: villas.map, gas: gas.map },
     beach, mall, dealer, cave, villas, gas, desert,
     nature: { update: (lamp: number, t: number, env?: RiverEnv) => { bridgeRig.update(lamp, t); forest.update(lamp, t, env); }, bridge: bridgeRig, forest },

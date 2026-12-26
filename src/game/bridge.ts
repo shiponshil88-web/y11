@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BR, DECK, CONN_Z, GANTRY, deckY } from './route';
-import { sweep, ribbon, loft, boxAt, asphaltCanvasTex, type PathPt, type Prof } from './sweep';
+import { sweep, ribbon, loft, boxAt, type PathPt, type Prof } from './sweep';
+import { applyAsphalt } from './roadMat';
 import { glowTex } from './shared';
 import { makeCanvas } from './math';
 
@@ -30,7 +31,7 @@ export function buildBridge(root: THREE.Group): Bridge {
   root.add(g);
 
   /* ---- materials */
-  const asphalt = new THREE.MeshStandardMaterial({ map: asphaltCanvasTex(11), color: 0xffffff, roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const asphalt = applyAsphalt(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { mode: 'ribbon', latScale: 5, lanes: [2.0, 5.75] });
   const concrete = new THREE.MeshStandardMaterial({ color: 0xd6d0c0, roughness: 0.88, side: THREE.DoubleSide });
   const towerMat = new THREE.MeshStandardMaterial({ color: 0xeadfc6, roughness: 0.82, side: THREE.DoubleSide });
   const darkConc = new THREE.MeshStandardMaterial({ color: 0xa9a393, roughness: 0.95, side: THREE.DoubleSide });

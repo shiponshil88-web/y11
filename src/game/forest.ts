@@ -3,10 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HW, BR, samples, BULB, ISLAND, terrainH, naturalH, queryRoute, farDist } from './route';
 import { vnoise, fbm } from './noise';
 import { makeTerrainMaterial } from './terrainMat';
+import { applyAsphalt } from './roadMat';
 import { TreeSystem, updateTrees, type TreeSpot, type Species } from './trees';
-import { ribbon, mergePlain, asphaltCanvasTex, type PathPt } from './sweep';
+import { ribbon, mergePlain, type PathPt } from './sweep';
 import { makeCanvas, mulberry32 } from './math';
-import { mtnRise, mtnWeight, dirtDist, treeBlocked, mtnRoadDist as mtnRoadDist2 } from './offroad';
+import { MT, mtnRise, mtnErosion, mtnWeight, dirtDist, treeBlocked, mtnRoadDist as mtnRoadDist2 } from './offroad';
 import { buildOffroad } from './offroadBuild';
 import { riverQuery, riverBlocked } from './rivers';
 import { buildRivers, type RiverEnv } from './riverBuild';
@@ -63,25 +64,37 @@ export function buildForest(root: THREE.Group): Forest {
   /* ============================ terrain: FBM-sculpted valleys + ridged crags, PBR triplanar material, baked vertex AO */
   {
     const X0 = ISLAND.xW - 80, X1 = ISLAND.xE + 62, Z0 = ISLAND.zN - 70, Z1 = ISLAND.zS + 70, CS = 5;
-    const nx = Math.ceil((X1 - X0) / CS) + 1, nz = Math.ceil((Z1 - Z0) / CS) + 1, NN = nx * nz;
-    const H = new Float32Array(NN);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) H[j * nx + i] = terrainH(X0 + i * CS, Z0 + j * CS);
-    const hAt = (i: number, j: number) => H[Math.min(nz - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i))];
-    const ring = (i: number, j: number, r: number) =>
-      (hAt(i - r, j) + hAt(i + r, j) + hAt(i, j - r) + hAt(i, j + r) + hAt(i - r, j - r) + hAt(i + r, j + r) + hAt(i - r, j + r) + hAt(i + r, j - r)) / 8;
-    const pos = new Float32Array(NN * 3), col = new Float32Array(NN * 3), uv = new Float32Array(NN * 2), nrm = new Float32Array(NN * 3), rockA = new Float32Array(NN);
+    const nx = Math.ceil((X1 - X0) / CS) + 1, nz = Math.ceil((Z1 - Z0) / CS) + 1;
+    // the mountain massif is cut out of the 5 m island grid and re-meshed at 2.5 m so the eroded gullies stay crisp
+    const ci0 = Math.max(0, Math.floor((MT.cx - 170 - X0) / CS)), ci1 = Math.min(nx - 1, Math.ceil((MT.cx + 170 - X0) / CS));
+    const cj0 = Math.max(0, Math.floor((MT.z0 - 600 - Z0) / CS)), cj1 = Math.min(nz - 1, Math.ceil((MT.z0 + 40 - Z0) / CS));
+    const terrainMat = makeTerrainMaterial();
     const forestFloor = new THREE.Color('#41502a'), litter = new THREE.Color('#5a4a2c'), moss = new THREE.Color('#2f5f24'), soilDamp = new THREE.Color('#2b2519'), alpine = new THREE.Color('#5d6b3d');
     const graniteA = new THREE.Color('#7b746d'), graniteB = new THREE.Color('#8f806d'), graniteD = new THREE.Color('#4f4c4a'), scree = new THREE.Color('#a69d8d');
     const mossBank = new THREE.Color('#27561f'), riverBed = new THREE.Color('#5b5646');
     const sand = new THREE.Color('#cdbd96'), mud = new THREE.Color('#3b3427'), dirtCol = new THREE.Color('#6a4d33'), verge = new THREE.Color('#5c5a44');
     const rockC = new THREE.Color(), c = new THREE.Color();
-    for (let j = 0; j < nz; j++)
-      for (let i = 0; i < nx; i++) {
-        const x = X0 + i * CS, z = Z0 + j * CS, h = H[j * nx + i], k = j * nx + i;
-        const hx = hAt(i + 1, j) - hAt(i - 1, j), hz = hAt(i, j + 1) - hAt(i, j - 1);
-        const slope = Math.hypot(hx, hz) / (2 * CS);
+    /** mesh an (nx x nz) grid with cell size `cell`; `skip` drops cells covered by a finer patch */
+    const buildPatch = (px0: number, pz0: number, pnx: number, pnz: number, cell: number, stitch: boolean, skip?: (i: number, j: number) => boolean) => {
+    const sub = Math.round(CS / cell), PAD = 6 * sub, NN = pnx * pnz, W = pnx + PAD * 2;
+    const H = new Float32Array(W * (pnz + PAD * 2));
+    for (let j = -PAD; j < pnz + PAD; j++) for (let i = -PAD; i < pnx + PAD; i++) H[(j + PAD) * W + i + PAD] = terrainH(px0 + i * cell, pz0 + j * cell);
+    const hAt = (i: number, j: number) => H[(j + PAD) * W + i + PAD];
+    const ring = (i: number, j: number, r: number) =>
+      (hAt(i - r, j) + hAt(i + r, j) + hAt(i, j - r) + hAt(i, j + r) + hAt(i - r, j - r) + hAt(i + r, j + r) + hAt(i - r, j + r) + hAt(i + r, j - r)) / 8;
+    const pos = new Float32Array(NN * 3), col = new Float32Array(NN * 3), uv = new Float32Array(NN * 2), nrm = new Float32Array(NN * 3), ter = new Float32Array(NN * 4);
+    for (let j = 0; j < pnz; j++)
+      for (let i = 0; i < pnx; i++) {
+        const x = px0 + i * cell, z = pz0 + j * cell, k = j * pnx + i;
+        let h = hAt(i, j);
+        // the fine patch border must lie exactly on the coarse edges (no cracks)
+        if (stitch && (i === 0 || i === pnx - 1) && j % 2 === 1) h = (hAt(i, j - 1) + hAt(i, j + 1)) / 2;
+        if (stitch && (j === 0 || j === pnz - 1) && i % 2 === 1) h = (hAt(i - 1, j) + hAt(i + 1, j)) / 2;
+        const d = stitch && (i === 0 || j === 0 || i === pnx - 1 || j === pnz - 1) ? sub : 1;
+        const hx = hAt(i + d, j) - hAt(i - d, j), hz = hAt(i, j + d) - hAt(i, j - d);
+        const slope = Math.hypot(hx, hz) / (2 * d * cell);
         // baked ambient occlusion from two cavity scales (10 m crevices, 30 m valleys/hollows)
-        const cav1 = ring(i, j, 2) - h, cav2 = ring(i, j, 6) - h;
+        const cav1 = ring(i, j, 2 * sub) - h, cav2 = ring(i, j, 6 * sub) - h;
         const ao = Math.min(1.06, Math.max(0.34, 1 - 0.075 * Math.max(cav1, 0) - 0.02 * Math.max(cav2, 0) - 0.012 * Math.min(cav1, 0)));
         const valley = Math.min(1, Math.max(0, cav2 * 0.09));
         const n1 = fbm(x / 46 + 3, z / 46 - 8, 3), n2 = vnoise(x / 9, z / 9);
@@ -125,32 +138,36 @@ export function buildForest(root: THREE.Group): Forest {
         pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
         col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
         uv[k * 2] = x / 14; uv[k * 2 + 1] = z / 14;
-        rockA[k] = rockW * soilKeep;
-        const nl = 1 / Math.hypot(hx / (2 * CS), 1, hz / (2 * CS));
-        nrm[k * 3] = -hx / (2 * CS) * nl; nrm[k * 3 + 1] = nl; nrm[k * 3 + 2] = -hz / (2 * CS) * nl;
+        ter[k * 4] = rockW * soilKeep; ter[k * 4 + 1] = 1 - soilKeep; ter[k * 4 + 2] = ao; ter[k * 4 + 3] = mtnErosion(x, z);
+        const gx = hx / (2 * d * cell), gz = hz / (2 * d * cell), nl = 1 / Math.hypot(gx, 1, gz);
+        nrm[k * 3] = -gx * nl; nrm[k * 3 + 1] = nl; nrm[k * 3 + 2] = -gz * nl;
       }
-    const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
-    let o = 0;
-    for (let j = 0; j < nz - 1; j++)
-      for (let i = 0; i < nx - 1; i++) {
-        const a = j * nx + i, b = (j + 1) * nx + i, cc = j * nx + i + 1, d = (j + 1) * nx + i + 1;
-        idx[o++] = a; idx[o++] = b; idx[o++] = cc; idx[o++] = b; idx[o++] = d; idx[o++] = cc;
+    const idx: number[] = [];
+    for (let j = 0; j < pnz - 1; j++)
+      for (let i = 0; i < pnx - 1; i++) {
+        if (skip?.(i, j)) continue;
+        const a = j * pnx + i, b = (j + 1) * pnx + i, cc = j * pnx + i + 1, d = (j + 1) * pnx + i + 1;
+        idx.push(a, b, cc, b, d, cc);
       }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setAttribute('aRock', new THREE.BufferAttribute(rockA, 1));
-    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.setAttribute('aTer', new THREE.BufferAttribute(ter, 4));
+    geo.setIndex(idx);
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, makeTerrainMaterial());
+    const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.receiveShadow = true;
     grp.add(mesh);
+    };
+    buildPatch(X0, Z0, nx, nz, CS, false, (i, j) => i >= ci0 && i < ci1 && j >= cj0 && j < cj1);
+    buildPatch(X0 + ci0 * CS, Z0 + cj0 * CS, (ci1 - ci0) * 2 + 1, (cj1 - cj0) * 2 + 1, CS / 2, true);
   }
 
   /* ============================ the 2-lane highway: asphalt, gravel verge, lines */
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltCanvasTex(23), roughness: 0.93, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const asphaltMat = applyAsphalt(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { mode: 'ribbon', latScale: 5, lanes: [2.1, 5.7] });
+  const plainAsphalt = applyAsphalt(asphaltMat.clone(), { mode: 'plain' });
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x8a8272, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4ef, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2bf1f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -166,7 +183,7 @@ export function buildForest(root: THREE.Group): Forest {
     const dp = disc.attributes.position, duv = disc.attributes.uv;
     for (let k = 0; k < dp.count; k++) duv.setXY(k, (dp.getX(k) + BULB.x) / 5, (dp.getZ(k) + BULB.z) / 5);
     disc.translate(BULB.x, BULB.y + 0.02, BULB.z);
-    const dm = new THREE.Mesh(disc, asphaltMat); dm.receiveShadow = true; grp.add(dm);
+    const dm = new THREE.Mesh(disc, plainAsphalt); dm.receiveShadow = true; grp.add(dm);
 
     const YO = 0.045, W: THREE.BufferGeometry[] = [], Y: THREE.BufferGeometry[] = [];
     const edge = (i: number) => lerp(7.56, HW.lane + 0.1, ss(0, HW.taper, samples[i].s));

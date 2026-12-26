@@ -1,3 +1,4 @@
+import { applyAsphalt } from './roadMat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Obstacle } from './city';
@@ -62,7 +63,7 @@ function cylBetween(a: THREE.Vector3, b: THREE.Vector3, r: number, seg = 6): THR
 
 export function buildDesert(
   root: THREE.Group, obstacles: Obstacle[],
-  opts: { laneMat: THREE.MeshBasicMaterial; yellowMat: THREE.MeshBasicMaterial; roadTex: THREE.Texture },
+  opts: { laneMat: THREE.MeshBasicMaterial; yellowMat: THREE.MeshBasicMaterial },
 ): Desert {
   const group = new THREE.Group(); group.name = 'desert'; root.add(group);
   const terrain = new DesertTerrain(group);
@@ -90,8 +91,9 @@ export function buildDesert(
   };
 
   /* ------------------------------------------------------------------ asphalt + markings */
-  const roadTex = opts.roadTex.clone(); roadTex.needsUpdate = true;
-  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, color: 0xcfc6bb, roughness: 0.93, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const asphaltBase = () => new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const roadMat = applyAsphalt(asphaltBase(), { mode: 'ribbon', latScale: 100, latOff: 0.5, lanes: [MED + LANE_W * 0.5, MED + LANE_W * 1.5] });
+  const lotMat = applyAsphalt(asphaltBase(), { mode: 'plain' });
   type Lat = number | ((f: Frame) => number);
   const strip = (l0f: Lat, l1f: Lat, yOff: number, i0 = 0, i1 = F.length - 1, withUv = false): THREE.BufferGeometry => {
     const n = i1 - i0 + 1, pos = new Float32Array(n * 6), uv = new Float32Array(n * 4), idx: number[] = [];
@@ -113,7 +115,7 @@ export function buildDesert(
     // turn-around plaza at the end of the highway
     const zp = zc(PLAZA_X), pg = new THREE.CircleGeometry(PLAZA_R, 48); pg.rotateX(-Math.PI / 2); pg.translate(PLAZA_X, yRoad(PLAZA_X) + 0.012, zp);
     const uv = pg.getAttribute('uv') as THREE.BufferAttribute; for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (pg.getAttribute('position').getX(i) - PLAZA_X) / 100, 0.5 + (pg.getAttribute('position').getZ(i) - zp) / 100);
-    const pm = new THREE.Mesh(pg, roadMat); pm.receiveShadow = true; group.add(pm);
+    const pm = new THREE.Mesh(pg, lotMat); pm.receiveShadow = true; group.add(pm);
   }
   const whiteMat = opts.laneMat.clone(), yellowMat = opts.yellowMat.clone();
   for (const m of [whiteMat, yellowMat]) { m.side = THREE.DoubleSide; m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -4; }
@@ -314,7 +316,7 @@ export function buildDesert(
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x1b2b36, emissive: 0xffd89a, emissiveIntensity: 0.05, roughness: 0.15, metalness: 0.4 });
   const dispMat = new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x55ff99, emissiveIntensity: 0.4 });
   const stopMats: Record<string, THREE.Material> = {
-    lot: roadMat, conc: new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.95 }), wall: new THREE.MeshStandardMaterial({ color: 0xe6d3a6, roughness: 0.95 }),
+    lot: lotMat, conc: new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.95 }), wall: new THREE.MeshStandardMaterial({ color: 0xe6d3a6, roughness: 0.95 }),
     roof: new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.8 }), accent: new THREE.MeshStandardMaterial({ color: 0xd9822b, roughness: 0.6 }),
     metal: new THREE.MeshStandardMaterial({ color: 0x80868e, roughness: 0.45, metalness: 0.6 }), paint: whiteMat, wood: new THREE.MeshStandardMaterial({ color: 0x6a4526, roughness: 0.95 }),
     roof2: new THREE.MeshStandardMaterial({ color: 0x8a4a2a, roughness: 0.9, flatShading: true }), light: stopLight, glass: glassMat, disp: dispMat,
@@ -492,7 +494,6 @@ export function buildDesert(
     terrain.update(cx, cz, dt, cx > 100 ? 2 : 0); // chunks are only built once you head east
   };
   terrain.update(0, 0, 1, 0);
-  void roadMat;
 
   return { terrain, groundH: desertGroundH, fuelBayAt, update };
 }
