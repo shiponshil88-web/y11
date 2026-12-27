@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { carMaterials, carPaint, diffuser, exhaustPipe, headlightUnit, hoodVent, mergeStatic, recessedGrille, roundHeadlight, sideMirror, uvBox, wheelFactory } from './carDetail';
 import { sampler, loft, ring, ringHalf, zs, HULL, GLASS, type Pt } from './playerCar';
 
 /**
@@ -69,13 +70,11 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
   const open = cfg.roof.length === 0;
 
   /* ---------------------------------------------------------------- materials */
-  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.paint, metalness: cfg.metal, roughness: cfg.rough, clearcoat: 0.9, clearcoatRoughness: 0.14, envMapIntensity: 1.15 });
+  const paint = carPaint(cfg.paint);
+  const M = carMaterials(id === 'supercar' ? 0xffb000 : 0xc8102e, id === 'supercar' ? 0x4a4f59 : id === 'suv' ? 0xc9c2ae : 0xd5dbe3);
   const black = new THREE.MeshStandardMaterial({ color: 0x07080b, roughness: 0.35, metalness: 0.4 });
+  const chrome = M.chrome;
   const matte = new THREE.MeshStandardMaterial({ color: 0x0a0b0e, roughness: 0.85, metalness: 0.1 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ec, roughness: 0.25, metalness: 0.7 });
-  const gun = new THREE.MeshStandardMaterial({ color: id === 'supercar' ? 0x15171c : 0x4a515c, roughness: 0.4, metalness: 0.6 });
-  const tyre = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.92, metalness: 0 });
-  const caliper = new THREE.MeshStandardMaterial({ color: id === 'supercar' ? 0xffb000 : 0xc8102e, roughness: 0.4, metalness: 0.4 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x0c141f, roughness: 0.06, metalness: 0.7, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.FrontSide });
   const glassDbl = glass.clone(); glassDbl.side = THREE.DoubleSide; glassDbl.opacity = 0.2;
   const mirrorGlass = new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.05, metalness: 1 });
@@ -83,7 +82,6 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
   const seatCol = id === 'suv' ? 0xb99a72 : id === 'roadster' ? 0x7a1428 : 0x0e1014;
   const showSeat = new THREE.MeshStandardMaterial({ color: seatCol, roughness: 0.85 });
   const arch = new THREE.MeshBasicMaterial({ color: 0x030304, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-  const lensDark = new THREE.MeshStandardMaterial({ color: 0x0a0d12, roughness: 0.1, metalness: 0.8 });
 
   const put = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, parent: THREE.Object3D = car) => { o.position.set(x, y, z); parent.add(o); return o; };
   const mesh = (geo: THREE.BufferGeometry, m: THREE.Material, cast = false) => { const o = new THREE.Mesh(geo, m); o.castShadow = cast; return o; };
@@ -213,41 +211,39 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
     const mz = id === 'supercar' ? -0.82 : id === 'roadster' ? -0.74 : -0.95;
     const my = crest(mz) + (id === 'suv' ? 0.28 : 0.1);
     const mx = s * (sideX(mz, crest(mz) - 0.1) + 0.08);
-    const housing = mesh(new THREE.SphereGeometry(1, 18, 12), id === 'supercar' ? black : paint, true);
-    housing.scale.set(0.055, 0.045, 0.1);
-    put(housing, mx, my, mz);
-    const mg = mesh(new THREE.PlaneGeometry(0.1, 0.075), mirrorGlass);
-    mg.rotation.y = -s * 0.2;
-    put(mg, mx, my, mz + 0.098);
-    box(0.1, 0.02, 0.05, black, mx - s * 0.05, my - 0.07, mz + 0.02);
-    box(0.02, 0.06, cfg.zr - cfg.zf, black, s * (sideX(0, bottom + 0.1) - 0.003), bottom + 0.09, (cfg.zf + cfg.zr) / 2); // black sill
+    sideMirror(car, M, id === 'supercar' ? M.carbon : paint, mirrorGlass, s, mx + s * 0.02, my, mz);
+    put(mesh(uvBox(0.035, 0.075, cfg.zr - cfg.zf), M.carbon), s * (sideX(0, bottom + 0.1) + 0.002), bottom + 0.09, (cfg.zf + cfg.zr) / 2); // carbon side skirt
   }
+
+  /* ---------------------------------------------------------------- hood vents, following the skin of the bonnet */
+  const hoodY = (z: number, x: number) => {
+    const [yt, yb, w, dip] = BODY(z);
+    const h = ringHalf(HULL, w, yb, yt, dip);
+    const [x6, y6] = h[h.length - 2], y7 = h[h.length - 1][1];
+    return y7 + (y6 - y7) * Math.min(1, Math.abs(x) / x6);
+  };
+  const vz = id === 'suv' ? -1.85 : id === 'roadster' ? -1.5 : -1.55, vx = id === 'supercar' ? 0.42 : 0.36;
+  for (const s of [-1, 1]) hoodVent(car, M, paint, s * vx, hoodY(vz, vx), vz, (hoodY(vz + 0.15, vx) - hoodY(vz - 0.15, vx)) / 0.3, s * 0.08);
 
   /* ---------------------------------------------------------------- nose + tail (per model) */
   const noseZ = NOSE;
   const headStrip = (x: number, y: number, z: number, w: number, yaw: number) => {
-    const hl = new THREE.Group();
-    hl.position.set(x, y, z);
+    const hl = headlightUnit(M, mats.head, w);
+    hl.position.set(x, y, z - 0.02);
     hl.rotation.y = yaw;
     car.add(hl);
-    rbox(w, 0.062, 0.1, 0.02, lensDark, 0, 0, 0, hl);
-    box(w - 0.04, 0.014, 0.012, mats.head, 0, 0.012, -0.05, hl);
-    for (let i = 0; i < 3; i++) box(0.05, 0.022, 0.012, mats.head, -w / 3 + (i * w) / 3, -0.014, -0.05, hl);
     return hl;
   };
   const tailBar = (w: number, y: number, z: number, h = 0.022) => box(w, h, 0.03, mats.tail, 0, y, z);
-  const tipAt = (x: number, y: number, z: number, r = 0.05) => {
-    const tip = mesh(new THREE.CylinderGeometry(r, r * 1.1, 0.14, 24, 1, true), chrome);
-    tip.rotation.x = Math.PI / 2;
-    return put(tip, x, y, z);
-  };
+  const tipAt = (x: number, y: number, z: number, r = 0.05) => exhaustPipe(car, M, x, y, z, r);
+  let lamps = { x: 0.62, y: 0.68, z: noseZ };
   if (id === 'suv') {
     const nz = noseZ + 0.03, cy = crest(noseZ + 0.2);
-    box(1.0, 0.36, 0.06, black, 0, 0.78, nz); // big upright grille
-    for (let i = 0; i < 7; i++) box(0.96, 0.01, 0.03, chrome, 0, 0.64 + i * 0.05, nz - 0.03);
-    box(1.04, 0.4, 0.01, chrome, 0, 0.78, nz - 0.01);
+    recessedGrille(car, M, 1.0, 0.34, 0.78, nz); // big upright honeycomb grille
+    for (const k2 of [-1, 0, 1]) box(0.98, 0.016, 0.02, chrome, 0, 0.78 + k2 * 0.09, nz - 0.03);
+    lamps = { x: 0.74, y: cy - 0.12, z: nz };
     rbox(0.07, 0.07, 0.02, 0.01, chrome, 0, 0.99, nz - 0.07);
-    box(1.6, 0.12, 0.06, black, 0, 0.5, nz + 0.02); // lower intake
+    recessedGrille(car, M, 1.55, 0.09, 0.5, nz + 0.01, M.carbon); // lower intake
     box(1.4, 0.05, 0.2, chrome, 0, 0.36, nz + 0.1); // skid plate
     for (const s of [-1, 1]) {
       headStrip(s * 0.74, cy - 0.12, nz + 0.1, 0.46, -s * 0.35);
@@ -258,20 +254,22 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
     for (const s of [-1, 1]) {
       const tl = new THREE.Group(); tl.position.set(s * 0.72, crest(L - 0.15) - 0.1, L - 0.03); tl.rotation.y = s * 0.2; car.add(tl);
       rbox(0.18, 0.5, 0.06, 0.02, mats.tail, 0, 0, 0, tl);
-      tipAt(s * 0.5, 0.36, L - 0.05);
+      for (const x of [0.43, 0.57]) tipAt(s * x, 0.36, L - 0.02);
     }
     rbox(1.5, 0.04, 0.3, 0.015, paint, 0, roofTop + 0.02, L - 0.55, show).rotation.x = 0.1; // roof spoiler
-    box(1.8, 0.1, 0.16, black, 0, 0.45, L - 0.1); // rear apron
+    put(mesh(uvBox(1.8, 0.1, 0.16), M.carbon), 0, 0.46, L - 0.1); // rear apron
+    diffuser(car, M, 0.7, 0.36, L);
   } else if (id === 'roadster') {
     const nz = noseZ + 0.03;
-    box(1.1, 0.14, 0.05, black, 0, 0.36, nz - 0.01); // wide low mouth
-    for (let i = 0; i < 4; i++) box(1.05, 0.006, 0.02, chrome, 0, 0.32 + i * 0.03, nz - 0.03);
+    recessedGrille(car, M, 1.05, 0.12, 0.36, nz - 0.01); // wide low mouth
+    lamps = { x: 0.62, y: crest(noseZ + 0.35) - 0.03, z: noseZ + 0.3 };
     rbox(0.07, 0.07, 0.02, 0.01, chrome, 0, 0.5, nz - 0.04);
-    box(1.5, 0.02, 0.18, black, 0, 0.2, nz + 0.13); // splitter
+    put(mesh(uvBox(1.5, 0.022, 0.2), M.carbon), 0, 0.2, nz + 0.11); // splitter
     for (const s of [-1, 1]) {
-      const hl = new THREE.Group(); hl.position.set(s * 0.62, crest(noseZ + 0.35) - 0.03, noseZ + 0.38); hl.rotation.y = -s * 0.3; car.add(hl);
-      put(mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.07, 24).rotateX(Math.PI / 2), chrome), 0, 0, 0, hl);
-      const lens = mesh(new THREE.CircleGeometry(0.095, 24), mats.head); put(lens, 0, 0, -0.04, hl); lens.rotation.y = Math.PI;
+      const hl = roundHeadlight(M, mats.head);
+      hl.position.set(s * 0.62, crest(noseZ + 0.35) - 0.03, noseZ + 0.36);
+      hl.rotation.y = -s * 0.3;
+      car.add(hl);
       box(0.25, 0.04, 0.05, black, s * 0.76, 0.34, nz + 0.08).rotation.y = -s * 0.5; // air intakes
     }
     // rear: twin round lamps, deck lip, exhaust
@@ -279,9 +277,9 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
       const tl = new THREE.Group(); tl.position.set(s * 0.6, crest(L - 0.2) - 0.04, L - 0.12); tl.rotation.y = s * 0.3; car.add(tl);
       put(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 24).rotateX(Math.PI / 2), mats.tail), 0, 0, 0, tl);
       put(mesh(new THREE.TorusGeometry(0.105, 0.012, 8, 24), chrome), 0, 0, 0, tl);
-      tipAt(s * 0.3, 0.3, L - 0.02);
+      for (const x of [0.32, 0.45]) tipAt(s * x, 0.3, L - 0.01, 0.045);
     }
-    box(1.2, 0.08, 0.14, black, 0, 0.26, L - 0.1);
+    diffuser(car, M, 0.4, 0.29, L);
     rbox(1.3, 0.03, 0.15, 0.012, paint, 0, crest(L - 0.4) + 0.02, L - 0.4).rotation.x = 0.14;
     for (const s of [-1, 1]) { // side scoops + chrome beltline
       box(0.02, 0.1, 0.5, black, s * (sideX(-0.2, 0.55) + 0.004), 0.55, -0.15);
@@ -289,10 +287,15 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
     }
   } else {
     const nz = noseZ + 0.03;
-    box(1.4, 0.05, 0.28, black, 0, 0.14, nz + 0.1); // splitter
-    box(0.9, 0.12, 0.05, black, 0, 0.3, nz);
+    put(mesh(uvBox(1.5, 0.035, 0.3), M.carbon), 0, 0.14, nz + 0.1); // splitter
+    recessedGrille(car, M, 0.62, 0.11, 0.3, nz, M.carbon);
+    lamps = { x: 0.62, y: 0.48, z: noseZ + 0.3 };
     for (const s of [-1, 1]) {
-      box(0.34, 0.1, 0.06, black, s * 0.52, 0.27, nz + 0.02).rotation.y = -s * 0.2; // big front intakes
+      const intake = new THREE.Group(); // big front intakes
+      intake.position.set(s * 0.56, 0.26, nz + 0.01);
+      intake.rotation.y = -s * 0.2;
+      car.add(intake);
+      recessedGrille(intake, M, 0.28, 0.09, 0, 0, M.carbon);
       headStrip(s * 0.62, 0.45, noseZ + 0.38, 0.48, -s * 0.55).rotation.z = s * 0.12;
       box(0.012, 0.18, 0.8, black, s * (sideX(0.2, 0.34) + 0.004), 0.34, 0.2); // door-side intake slot
       const inl = mesh(new THREE.BoxGeometry(0.05, 0.22, 0.6), black); // rear flank air intake (feeds the V10)
@@ -304,55 +307,27 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
     tailBar(1.55, crest(L - 0.12) - 0.02, L - 0.01, 0.03);
     for (let i = -3; i <= 3; i++) box(0.12, 0.012, 0.5, black, i * 0.14, crest(1.4) + 0.012, 1.55);
     for (const s of [-1, 1]) for (const k2 of [0, 1]) tipAt(s * (0.2 + k2 * 0.17), 0.36, L - 0.03, 0.055);
-    box(1.5, 0.12, 0.2, black, 0, 0.24, L - 0.08);
-    for (let i = -4; i <= 4; i++) box(0.012, 0.1, 0.22, matte, i * 0.16, 0.24, L - 0.06);
+    diffuser(car, M, 1.5, 0.24, L + 0.02);
     const cy = crest(L - 0.3), wy = cy + 0.5;
     for (const s of [-1, 1]) {
       box(0.04, wy - cy + 0.04, 0.14, black, s * 0.55, (wy + cy) / 2, L - 0.38);
       box(0.03, 0.26, 0.5, paint, s * 0.99, wy - 0.02, L - 0.38); // end plates
     }
-    rbox(2.0, 0.035, 0.46, 0.012, black, 0, wy, L - 0.38).rotation.x = 0.1;
+    rbox(2.0, 0.035, 0.46, 0.012, M.carbon, 0, wy, L - 0.38).rotation.x = 0.1;
     rbox(2.0, 0.02, 0.2, 0.008, paint, 0, wy + 0.1, L - 0.26).rotation.x = 0.28;
   }
 
   /* ---------------------------------------------------------------- wheels */
-  const WR = cfg.wheelR, k = WR / 0.34;
-  const tyreGeo = new THREE.LatheGeometry(
-    [[0.21, -0.125], [0.29, -0.125], [0.328, -0.108], [0.34, -0.07], [0.34, 0.07], [0.328, 0.108], [0.29, 0.125], [0.21, 0.125]].map(([r, h]) => new THREE.Vector2(r, h)), 32
-  );
-  tyreGeo.rotateZ(-Math.PI / 2);
-  const rimBarrel = new THREE.CylinderGeometry(0.235, 0.235, 0.24, 28, 1, true).rotateZ(Math.PI / 2);
-  const rimLip = new THREE.TorusGeometry(0.236, 0.011, 8, 32).rotateY(Math.PI / 2);
-  const discGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.026, 28).rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.03, 16).rotateZ(Math.PI / 2);
-  const dishGeo = new THREE.CircleGeometry(0.235, 28).rotateY(Math.PI / 2);
-  const nSpoke = id === 'supercar' ? 10 : id === 'suv' ? 6 : 5;
-  const spokeGeo = id === 'supercar' ? new THREE.BoxGeometry(0.014, 0.2, 0.03) : new THREE.BoxGeometry(0.02, 0.2, id === 'suv' ? 0.07 : 0.05);
-  const spokeMat = id === 'supercar' ? gun : chrome;
-  const makeWheel = () => {
-    const w = new THREE.Group();
-    w.add(mesh(tyreGeo, tyre, true));
-    w.add(mesh(rimBarrel, gun));
-    put(mesh(rimLip, id === 'supercar' ? caliper : chrome), 0.118, 0, 0, w);
-    put(mesh(discGeo, gun), 0.03, 0, 0, w);
-    put(mesh(dishGeo, matte), 0.075, 0, 0, w);
-    box(0.03, 0.09, 0.06, caliper, 0.04, 0.17, 0, w);
-    put(mesh(hubGeo, id === 'supercar' ? caliper : chrome), 0.108, 0, 0, w);
-    for (let q = 0; q < nSpoke; q++) {
-      const piv = new THREE.Group();
-      piv.rotation.x = (q / nSpoke) * Math.PI * 2;
-      w.add(piv);
-      put(mesh(spokeGeo, spokeMat), 0.1, 0.135, 0, piv);
-    }
-    return w;
-  };
+  const WR = cfg.wheelR;
+  const makeWheel = wheelFactory(M, WR, id === 'supercar' ? 7 : id === 'suv' ? 6 : 5);
   const archGeo = new THREE.CircleGeometry(WR + 0.045, 32, -0.5, Math.PI + 1.0);
   const flareGeo = new THREE.TorusGeometry(WR + 0.048, 0.018, 8, 32, Math.PI + 1.0).rotateZ(-0.5);
   for (const s of [-1, 1])
     cfg.axleZ.forEach((z, ai) => {
       const wheel = makeWheel();
-      wheel.scale.set(cfg.tyreW[ai] * (s < 0 ? -1 : 1), k, k);
-      wheel.position.set(s * cfg.axleX, WR, z);
+      const tw = cfg.tyreW[ai];
+      wheel.scale.x = tw * (s < 0 ? -1 : 1);
+      wheel.position.set(s * (sideX(z, WR) - 0.082 * tw), WR, z); // rotor, caliper and spokes stand proud of the flank
       car.add(wheel);
       const ax = s * (sideX(z, WR) + 0.004);
       const disc = mesh(archGeo, arch);
@@ -370,6 +345,9 @@ export function buildLuxCar(id: LuxId, mats: LuxMats): LuxCar {
   shadow.renderOrder = 4;
   shadow.name = 'contactShadow';
   car.add(shadow);
+
+  car.userData.lamps = lamps;
+  mergeStatic(car);
 
   return { group: car, roof: show };
 }

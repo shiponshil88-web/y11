@@ -1,20 +1,14 @@
 import * as THREE from 'three';
-import { makeMatte } from './matte';
+import { headlightResponse, makeMatte } from './matte';
 import { mulberry32 } from './math';
 
 /**
- * Unified PBR asphalt for every paved road.
- *  - dark charcoal tarmac (#12161e) with a procedural aggregate normal map (normalScale 0.65)
- *  - procedural roughnessMap: 0.88 coarse matte grain vs 0.48 worn tyre tracks, strictly matte by day, damp sheen at night
+ * Unified PBR asphalt for every paved road: dry, matte dark charcoal (#14171f) at every time of day.
+ *  - roughness 0.94, metalness 0, envMapIntensity 0.08 (see matte.ts), almost no specular lobe: never wet, never mirror-like
+ *  - procedural aggregate normal map + albedo grain, slightly darker tyre tracks
  *  - everything is sampled in WORLD space, so road meshes keep their own geometry / UV layouts
- *  - city avenues additionally get analytic streetlamp + billboard reflections stretched down the wet tyre paths
+ *  - the player's headlights get a rough-surface response (HEADLIGHT_GLSL) so tarmac reads at grazing angles
  */
-export const roadUniforms = {
-  uWet: { value: 0 },
-  uDay: { value: 1 }, // 1 = daylight (strictly matte), 0 = night (wet reflective)
-  uLampRefl: { value: 0 },
-  uNeonRefl: { value: 0 },
-};
 
 const S = 512;
 let cache: { normal: THREE.DataTexture; rough: THREE.DataTexture } | null = null;
@@ -71,7 +65,6 @@ export interface AsphaltOpts {
 }
 
 const PARS = /* glsl */ `
-  uniform float uWet; uniform float uLampRefl; uniform float uNeonRefl; uniform float uDay;
   uniform vec3 uLanes; uniform vec2 uLat;
   varying vec3 vRoadW; varying vec2 vRoadUv;
   float rdHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -106,21 +99,21 @@ const MAP = /* glsl */ `
   vec4 rdA = texture2D(roughnessMap, rdP / 3.1);
   vec4 rdB = texture2D(roughnessMap, rdP / 13.7 + 0.31);
   float rdPatch = rdNoise(rdP * 0.085);
-  float rdPuddle = smoothstep(0.52, 0.82, rdNoise(rdP * 0.21 + 17.0) * 0.65 + rdNoise(rdP * 0.057) * 0.35);
-  // #12161e charcoal (linear), aggregate speckle, tar patches, darker polished tracks
-  vec3 rdCol = vec3(0.0065, 0.0082, 0.0130);
-  rdCol *= 0.45 + 2.3 * rdA.r;
-  rdCol += vec3(0.05, 0.052, 0.058) * smoothstep(0.66, 0.92, rdA.r) * (1.0 - 0.6 * rdTrack);
-  rdCol *= (0.82 + 0.36 * rdB.r) * (1.0 - 0.28 * smoothstep(0.66, 0.74, rdPatch));
-  rdCol *= 1.0 - 0.3 * rdTrack;
-  rdCol *= 1.0 - uWet * (0.12 + 0.3 * rdPuddle);
+  // #14171f charcoal (linear), fine aggregate speckle, tar patches, darker polished tracks
+  vec3 rdCol = vec3(0.0070, 0.0086, 0.0137);
+  rdCol *= 0.6 + 0.9 * rdA.r;
+  rdCol += vec3(0.012, 0.0125, 0.014) * smoothstep(0.66, 0.92, rdA.r) * (1.0 - 0.6 * rdTrack);
+  rdCol *= (0.88 + 0.24 * rdB.r) * (1.0 - 0.18 * smoothstep(0.66, 0.74, rdPatch));
+  rdCol *= 1.0 - 0.2 * rdTrack;
   diffuseColor.rgb *= rdCol;
 `;
 
-const ROUGH = /* glsl */ `
-  float rdRough = mix(0.88 + (rdA.g - 0.5) * 0.18, 0.48 + (rdA.g - 0.5) * 0.08, rdTrack);
-  rdRough -= uWet * (0.07 + rdPuddle * (0.14 + 0.1 * rdTrack));
-  float roughnessFactor = mix(clamp(rdRough, 0.24, 0.95), roughness, uDay);
+// dry stone: kill the grazing-angle Fresnel sheen that a low sun / moon / lamp would otherwise smear along the road
+const DRY = /* glsl */ `
+  #include <lights_physical_fragment>
+  material.specularColor = vec3(0.01);
+  material.specularColorBlended = vec3(0.01);
+  material.specularF90 = 0.04;
 `;
 
 const NORMAL = /* glsl */ `
@@ -129,43 +122,9 @@ const NORMAL = /* glsl */ `
     vec2 n1 = texture2D(normalMap, rdP / 3.1).xy * 2.0 - 1.0;
     vec2 n2 = texture2D(normalMap, rdP / 0.93 + 0.37).xy * 2.0 - 1.0;
     float rdFade = mix(0.3, 1.0, 1.0 - smoothstep(18.0, 90.0, length(vViewPosition)));
-    vec2 nn = (n1 + n2 * 0.45) * normalScale.x * rdFade * (1.0 - 0.45 * rdTrack) * (1.0 - uWet * rdPuddle * 0.75);
+    vec2 nn = (n1 + n2 * 0.45) * normalScale.x * rdFade * (1.0 - 0.45 * rdTrack);
     normal = normalize(mat3(viewMatrix) * normalize(rdGeoN + vec3(nn.x, 0.0, nn.y)));
   }
-`;
-
-const REFLECT = /* glsl */ `
-  #include <emissivemap_fragment>
-  #if ROAD_MODE == 0
-  if (uLampRefl > 0.01 && uDay < 0.99) {
-    vec3 rdV = normalize(vRoadW - cameraPosition);
-    vec3 rdWN = inverseTransformDirection(normal, viewMatrix);
-    vec3 rdR = reflect(rdV, rdWN);
-    if (rdR.y > 0.015) {
-      float gloss = 1.0 - roughnessFactor;
-      float fres = 0.05 + 0.95 * pow(1.0 - clamp(dot(-rdV, rdWN), 0.0, 1.0), 4.0);
-      // median lamp heads at y = 10: 5 m either side of each axis, 28 / 58 m from the middle of each block
-      float t = (10.0 - vRoadW.y) / rdR.y;
-      vec2 hit = vRoadW.xz + rdR.xz * t;
-      vec2 ax = abs(mod(hit + 100.0, 200.0) - 100.0);
-      vec2 al = abs(mod(hit, 200.0) - 100.0);
-      float bl = 0.9 + min(t, 120.0) * roughnessFactor * 0.035;
-      float aZ = min(abs(al.y - 28.0), abs(al.y - 58.0)), aX = min(abs(al.x - 28.0), abs(al.x - 58.0));
-      float lampA = exp(-(pow(ax.x - 5.0, 2.0) + aZ * aZ) / (bl * bl));
-      float lampB = exp(-(pow(ax.y - 5.0, 2.0) + aX * aX) / (bl * bl));
-      float far = exp(-t * 0.007);
-      totalEmissiveRadiance += vec3(1.0, 0.6, 0.28) * (lampA + lampB) * fres * gloss * gloss * 9.0 * uLampRefl * far;
-      // billboard glow on the four corner towers of every junction
-      float t2 = (17.0 - vRoadW.y) / rdR.y;
-      vec2 h2 = vRoadW.xz + rdR.xz * t2;
-      vec2 q = abs(mod(h2 + 100.0, 200.0) - 100.0) - 26.0;
-      float blob = exp(-dot(q, q) / (90.0 + t2 * 1.5));
-      float hue = rdHash(floor((h2 + 100.0) / 200.0) * 7.0 + step(vec2(0.0), mod(h2 + 100.0, 200.0) - 100.0));
-      vec3 neonC = hue < 0.33 ? vec3(1.0, 0.1, 0.65) : (hue < 0.66 ? vec3(0.1, 0.8, 1.0) : vec3(1.0, 0.55, 0.1));
-      totalEmissiveRadiance += neonC * blob * fres * gloss * gloss * 4.0 * uNeonRefl * exp(-t2 * 0.006);
-    }
-  }
-  #endif
 `;
 
 /** patch a MeshStandardMaterial into the unified asphalt (keeps side / polygonOffset settings) */
@@ -182,18 +141,18 @@ export function applyAsphalt(mat: THREE.MeshStandardMaterial, opts: AsphaltOpts)
   mat.normalScale.set(0.65, 0.65);
   mat.roughnessMap = tx.rough;
   makeMatte(mat); // roughness / metalness / envMapIntensity / emissive
-  mat.customProgramCacheKey = () => `asphalt-daymatte-${mode}`;
+  mat.customProgramCacheKey = () => `asphalt-dry-${mode}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, roadUniforms, { uLanes, uLat });
+    Object.assign(sh.uniforms, { uLanes, uLat });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRoadW;\nvarying vec2 vRoadUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadUv = uv;');
     sh.fragmentShader = `#define ROAD_MODE ${mode}\n` + sh.fragmentShader
       .replace('#include <common>', '#include <common>' + PARS)
       .replace('#include <map_fragment>', MAP)
-      .replace('#include <roughnessmap_fragment>', ROUGH)
-      .replace('#include <normal_fragment_maps>', NORMAL)
-      .replace('#include <emissivemap_fragment>', REFLECT);
+      .replace('#include <lights_physical_fragment>', DRY)
+      .replace('#include <lights_fragment_begin>', headlightResponse(1.4))
+      .replace('#include <normal_fragment_maps>', NORMAL);
   };
   mat.needsUpdate = true;
   return mat;

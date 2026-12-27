@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS, LEAF_SSS } from './sss';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CURB_H, MALL } from './config';
@@ -71,7 +72,7 @@ export function buildMall(root: THREE.Group, obstacles: Obstacle[], skyEnv: THRE
       emissive: 0xfff0d0, emissiveMap: marMap, emissiveIntensity: 0.02, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     }),
     plaza: std({ map: paverTex(), roughness: 0.55, envMapIntensity: 0.25, emissive: warm, emissiveIntensity: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
-    drive: std({ map: driveTex(), roughness: 0.65, envMapIntensity: 0.2, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, side: THREE.DoubleSide }),
+    drive: std({ map: driveTex(), roughness: 0.94, envMapIntensity: 0.08, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, side: THREE.DoubleSide }),
     lawn: std({ color: 0x2f6a3e, roughness: 1, envMapIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -5 }),
     hedge: std({ color: 0x1f5a30, roughness: 1, envMapIntensity: 0.05 }),
     soil: std({ color: 0x2b1d12, roughness: 1, envMapIntensity: 0 }),
@@ -107,6 +108,8 @@ export function buildMall(root: THREE.Group, obstacles: Obstacle[], skyEnv: THRE
       polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12,
     }),
   };
+  applySSS(M.lawn, GRASS_SSS);
+  for (const m of [M.hedge, M.frondA, M.frondB]) applySSS(m, LEAF_SSS);
   const mainSignMat = std({ map: mallSignTex(), emissiveMap: mallSignTex(), emissive: 0xffffff, emissiveIntensity: 1, roughness: 0.4, envMapIntensity: 0.2 });
   const pylonMat = std({ map: labelTex(['EDENFALL', 'GALLERIA'], 512, 300), emissive: 0xffffff, emissiveIntensity: 1, roughness: 0.4, envMapIntensity: 0.2 });
   pylonMat.emissiveMap = pylonMat.map;

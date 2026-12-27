@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS, LEAF_SSS } from './sss';
 import { makePaint } from './matte';
 import { applyAsphalt } from './roadMat';
 import * as THREE from 'three';
@@ -141,6 +142,8 @@ export function buildVillas(root: THREE.Group, obstacles: Obstacle[], skyEnv: TH
     kerb: std({ color: 0xe6e7ea, roughness: 0.8 }),
     islandLawn: std({ color: 0x2f6b3d, roughness: 1 }),
   };
+  for (const m of [M.lawn, M.islandLawn]) applySSS(m, GRASS_SSS);
+  for (const m of [M.hedge, M.shrub]) applySSS(m, LEAF_SSS);
   M.glass.side = THREE.DoubleSide;
   const VM = makeVillaMats(skyEnv);
   const glowMat = (c: number) => new THREE.MeshBasicMaterial({

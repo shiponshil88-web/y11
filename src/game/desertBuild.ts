@@ -1,3 +1,4 @@
+import { applySSS, LEAF_SSS, SAND_SSS } from './sss';
 import { applyAsphalt } from './roadMat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -241,6 +242,7 @@ export function buildDesert(
   {
     const conc = new THREE.MeshStandardMaterial({ color: 0xd9d2c4, roughness: 0.95, flatShading: true, side: THREE.DoubleSide });
     const sandMat = new THREE.MeshStandardMaterial({ color: 0xe2a868, roughness: 1, flatShading: false, side: THREE.DoubleSide, normalMap: terrain.material.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    applySSS(sandMat, SAND_SSS);
     const cg: THREE.BufferGeometry[] = [], sg: THREE.BufferGeometry[] = [];
     const prof: [number, number][] = [[0.38, 0], [0.38, 0.32], [0.14, 0.86], [-0.14, 0.86], [-0.38, 0.32], [-0.38, 0]];
     const driftProf: [number, number][] = [[0.28, 0.0], [0.42, 0.55], [1.5, 0.42], [3.0, 0.16], [4.6, 0.0]];
@@ -399,6 +401,7 @@ export function buildDesert(
   /* ------------------------------------------------------------------ DESERT CAMP OASIS: pond, palms, sand around the main camp */
   {
     const water = new THREE.Mesh(new THREE.CircleGeometry(13, 40), new THREE.MeshStandardMaterial({ color: 0x2aa8b8, transparent: true, opacity: 0.9, roughness: 0.08, metalness: 0.15 }));
+    applySSS(water.material as THREE.Material, { tint: 0x2fe0b8, strength: 0.7, wrap: 0.5 });
     water.rotation.x = -Math.PI / 2; water.position.set(CAMP.pond.x, CAMP.y - 0.24, CAMP.pond.z); water.renderOrder = 1; group.add(water);
     const spots: PalmSpot[] = [];
     const addPalm = (lx: number, lz: number, sc: number) => { const x = CAMP.x + lx, z = CAMP.z + lz; spots.push({ x, z, s: sc, yaw: rng() * 6.28, y: terrainH(x, z) }); };
@@ -448,6 +451,8 @@ export function buildDesert(
     for (let i = 0; i < 5; i++) { const t = new THREE.ConeGeometry(0.1, 0.9, 4); t.translate(0, 0.45, 0); t.rotateZ((i - 2) * 0.35); t.rotateY(i * 1.3); scrub.push(vc(t, 0.62, 0.55, 0.3)); }
     const ghafGeo = mergeGeometries(ghaf, false)!, scrubGeo = mergeGeometries(scrub, false)!;
     const vmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+    // ghaf crowns + desert scrub only (greenish vertex colours), not the trunks
+    applySSS(vmat, { ...LEAF_SSS, strength: 0.7, mask: 'smoothstep(0.62, 0.9, diffuseColor.g / max(diffuseColor.r, 0.001))' });
     const CELL = 400, cells = new Map<string, { g: number[][]; s: number[][] }>();
     const cellOf = (x: number, z: number) => { const k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL); let c = cells.get(k); if (!c) cells.set(k, (c = { g: [], s: [] })); return c; };
     const ok = (x: number, z: number, minD: number, maxSlope: number): number => {

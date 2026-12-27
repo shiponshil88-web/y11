@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS } from './sss';
 import * as THREE from 'three';
 import { terrainH, naturalH, queryRoute, BULB, ISLAND } from './route';
 import { dirtDist, mtnWeight, mtnRise, mtnRoadDist, PADS, DIRT_HW, MT_HW } from './offroad';
@@ -130,7 +131,7 @@ function makeMat(emissive: number): THREE.MeshStandardMaterial {
     // both faces of a blade are lit like the upward-facing one (no black backs)
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n normal = normal * faceDirection;\n#endif');
   };
-  return m;
+  return applySSS(m, GRASS_SSS);
 }
 
 /* ------------------------------------------------------------------ per-cell placement (cached) */

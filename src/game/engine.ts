@@ -6,8 +6,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GradeShader } from './grade';
 import { setMatteEnv, updateMatte } from './matte';
+import { updateSSS } from './sss';
+import { DEFAULT_LAMPS, HeadlightRig, type LampMount } from './headlights';
 import { createIBL } from './ibl';
-import { roadUniforms } from './roadMat';
 import { treeView } from './trees';
 import { clamp, lerp, mod, rand, wrapAngle } from './math';
 import { P, RING_IN, RING_OUT, NODES, CEN, HALF, LANE_O, nodeX, nodeZ, DIRV, signalState, BEACH_X0, SHORE_X, PIER, MALL, inMall, DEALER, inDealer, GAS, VD, VILLAS, VILLA_PRICE, inGasStation, inVillaDistrict, type VillaDef } from './config';
@@ -23,7 +24,7 @@ import { drawVillaDistrict, drawGasPlot, drawPumpGlyph, drawHouseGlyph, drawVill
 import { villaStore, villaTag } from './villaStore';
 import { buildCity, type City } from './city';
 import { sunTex } from './textures';
-import { buildPlayer, headMat, tailMat, playerTailMat, underMats, beamMat, contactShadowMat } from './cars';
+import { buildPlayer, headMat, tailMat, playerTailMat, underMats, contactShadowMat } from './cars';
 import { Traffic, type AICar } from './traffic';
 import { initAudio, sfx, updateAudio, setEngineVoice, type AudioRig } from './audio';
 import { bridge } from './shared';
@@ -275,6 +276,7 @@ function boot(host: HTMLElement): () => void {
   const player = buildPlayer();
   scene.add(player);
   const traffic = new Traffic(scene, 26);
+  const headlights = new HeadlightRig(scene); // SpotLights belong to the player's car only
   player.rotation.order = 'YXZ'; // yaw first, then pitch (kerb ramps), then roll
   // left-hand-drive cockpit (shown only with the cockpit camera) + the controllable character
   const stockCockpit = buildCockpit(CARS.stock.cockpit);
@@ -672,11 +674,8 @@ function boot(host: HTMLElement): () => void {
     grade.uniforms.golden.value = sunset;
     scene.environmentIntensity = 0.6 + 0.3 * (1 - dayF);
     ibl.update({ top: ENV.top, hor: ENV.hor, sun: ENV.sun, sunDir, sunGlow: ENV.sunGlow, star: ENV.star, neon: ENV.neon }, performance.now() / 1000);
-    roadUniforms.uWet.value = clamp(ENV.lamp, 0, 1) * 0.8;
-    roadUniforms.uLampRefl.value = ENV.lamp;
-    roadUniforms.uNeonRefl.value = clamp(ENV.neon / 3.2, 0, 1);
-    roadUniforms.uDay.value = dayF;
     updateMatte(dayF);
+    updateSSS(sunDir, ENV.sun, ENV.elev);
     city.volumetrics.update(performance.now() / 1000, ENV.lamp, ENV.neon, sunset, sunDir, (scene.fog as THREE.FogExp2).density);
     const nowMs = performance.now();
     city.signMats.forEach((m, i) => {
@@ -714,7 +713,6 @@ function boot(host: HTMLElement): () => void {
     const braking = ((keys.KeyS || keys.ArrowDown) && !S.onFoot && S.vf > 0.8) || (S.parking && S.vf > 0.3);
     playerTailMat.emissiveIntensity = ENV.tail + ((braking || (keys.Space && !S.onFoot)) && S.mode === 'play' ? 2.5 : 0);
     underMats.forEach((m) => (m.opacity = 0.06 + ENV.glow * 0.85));
-    beamMat.opacity = clamp(ENV.head / 3.5, 0, 1) * 0.75;
   }
 
   /* underground: the sun is gone, the character is lit by the pink glow and the distance fades into dark rock */
@@ -1853,6 +1851,7 @@ function boot(host: HTMLElement): () => void {
         throttle: S.throttle, gear: info.gear, kmh: info.kmh, playing: S.mode === 'play' && !S.onFoot,
         speed: S.speed, maxSpeed: spec.maxSpeed, skid: Math.max(S.skid, driftAmt * 0.9), gearKmh: spec.gearKmh, voice: spec.engine,
       });
+    headlights.update(player, (ride.model.userData.lamps as LampMount | undefined) ?? DEFAULT_LAMPS, S.onFoot ? ENV.head * (1 - cave.state.light) : ENV.head, !S.onFoot && S.camMode === 2);
     renderer.shadowMap.needsUpdate = true;
     composer.render();
     raf = requestAnimationFrame(frame);

@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS } from './sss';
 import { makeMatte } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -113,6 +114,7 @@ export function buildGasStation(root: THREE.Group, obstacles: Obstacle[], skyEnv
     yellow: std({ color: 0xf5c518, roughness: 0.6 }),
     bayLine: new THREE.MeshStandardMaterial({ color: 0x0a3d2c, emissive: 0x34d399, emissiveIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 }),
   };
+  applySSS(M.lawn, GRASS_SSS);
   const glowMat = (c: number) => new THREE.MeshBasicMaterial({
     map: glowTex, color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12,

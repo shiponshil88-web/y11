@@ -333,6 +333,7 @@ export function build4x4(id: RentalId, spin = true): Rental4x4 {
 
   /* ---- front bumper, grille, lamps */
   const F = nose - 0.02, gy = bot + (hood - bot) * 0.58;
+  group.userData.lamps = { x: hw * 0.76, y: gy + 0.1, z: F - 0.05 }; // headlight mount (see headlights.ts)
   const lamp = (pts: Pt[], mat: THREE.Material, z = F) => { for (const s of [-1, 1]) b.poly(pts.map(([x, y]) => [s * x, y] as Pt), 0.05, mat, z); };
   const bumper = (mat: THREE.Material) => b.rbox(hw * 1.92, 0.26, 0.26, 0.08, mat, 0, bot + 0.12, nose + 0.04);
   if (id === 'lc200') {

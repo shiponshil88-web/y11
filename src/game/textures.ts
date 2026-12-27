@@ -29,21 +29,6 @@ export function sunTex() {
   g.fillRect(0, 0, 256, 256);
   return srgb(new THREE.CanvasTexture(c));
 }
-export function beamTex() {
-  const c = makeCanvas(256, 512), g = c.getContext('2d')!;
-  g.filter = 'blur(8px)';
-  const gr = g.createLinearGradient(0, 512, 0, 0);
-  gr.addColorStop(0, 'rgba(255,255,255,.95)');
-  gr.addColorStop(0.5, 'rgba(255,255,255,.3)');
-  gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr;
-  g.beginPath();
-  g.moveTo(108, 512); g.lineTo(148, 512); g.lineTo(236, 10); g.lineTo(20, 10);
-  g.closePath();
-  g.fill();
-  return srgb(new THREE.CanvasTexture(c));
-}
-
 /* ------------------------------------------------------------------ glass facades (parallax interiors: interiorMat.ts) */
 export const FACADE_TILE_W = 24; // metres covered by one uv unit horizontally (8 window cells)
 export const FACADE_TILE_H = 28.8; // metres covered vertically (8 floors)

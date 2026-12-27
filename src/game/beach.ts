@@ -1,3 +1,4 @@
+import { applySSS, sssUniforms, LEAF_SSS, SAND_SSS } from './sss';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONN_Z } from './route';
@@ -200,6 +201,7 @@ const WATER_VS = /* glsl */ `
   }`;
 
 const WATER_FS = /* glsl */ `
+  uniform vec3 uSssSun;
   uniform float uTime;
   uniform vec3 uDeep; uniform vec3 uShallow;
   uniform vec3 uTop; uniform vec3 uHor;
@@ -264,6 +266,11 @@ const WATER_FS = /* glsl */ `
     float md = max(dot(r, normalize(uMoonDir)), 0.0);
     vec3 moonCol = vec3(0.72, 0.82, 1.0);
     col += moonCol * (pow(md, 900.0) * 14.0 + pow(md, 90.0) * 0.8 + pow(md, 12.0) * 0.07) * uMoonI;
+
+    // subsurface scattering: sunlight passing through the shallow water and wave crests, strongest looking into the sun
+    float facing = pow(max(dot(normalize(I.xz), normalize(uSunDir.xz + 1e-4)), 0.0), 3.0);
+    float crestThin = clamp(0.65 + dot(g, normalize(uSunDir.xz + 1e-4)) * 6.0, 0.0, 1.4);
+    col += uSssSun * vec3(0.03, 0.5, 0.38) * exp(-dep * 0.75) * (0.12 + 0.6 * facing) * crestThin * (1.0 - F);
 
     // soft white shoreline waves: swash at the water line + a few rolling crests
     float dSea = -vW.x - ${(-SHORE_X).toFixed(1)};
@@ -337,6 +344,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
             if (huv.x > 0.0 && huv.y > 0.0 && huv.x < 1.0 && huv.y < 1.0 && (texture2D(uHole, huv).r - 0.5) * 8.0 > 0.05) discard;`);
       };
     }
+    applySSS(mat, SAND_SSS); // after the cave-hole patch, which it chains
     const sand = new THREE.Mesh(g, mat);
     sand.receiveShadow = true;
     group.add(sand);
@@ -349,6 +357,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
     uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSunGlow: { value: 0 }, uSunVis: { value: 1 },
     uMoonDir: { value: new THREE.Vector3(0, 1, 0) }, uMoonI: { value: 0 }, uLight: { value: 1 },
+    uSssSun: sssUniforms.uSssSun,
   };
   const waterMat = new THREE.ShaderMaterial({
     uniforms: wu, vertexShader: WATER_VS, fragmentShader: WATER_FS, transparent: true, depthWrite: false, fog: false,
@@ -405,7 +414,7 @@ export function buildBeach(root: THREE.Group, obstacles: BeachObstacle[], cave?:
   {
     const { trunk, fronds } = palmTemplates();
     const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-    const frondMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
+    const frondMat = applySSS(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), LEAF_SSS);
     // (palms that would stand on Bonnie's Puh are dropped; the random sequence is untouched so the rest of the beach is identical)
     for (let i = palmSpots.length - 1; i >= 0; i--) if ((cave && cave.nearSite(palmSpots[i].x, palmSpots[i].z)) || nearConn(palmSpots[i].x, palmSpots[i].z)) palmSpots.splice(i, 1);
     const it = new THREE.InstancedMesh(trunk, trunkMat, palmSpots.length);

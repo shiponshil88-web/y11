@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS } from './sss';
 import * as THREE from 'three';
 import { hash2 } from './noise';
 import { makeGroundTextures } from './groundTex';
@@ -198,5 +199,5 @@ export function makeTerrainMaterial(): THREE.MeshStandardMaterial {
         }
       `);
   };
-  return mat;
+  return applySSS(mat, { ...GRASS_SSS, mask: '(w.x + 0.45 * w.y) * (1.0 - vTer.y)' });
 }

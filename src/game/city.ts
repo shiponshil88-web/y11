@@ -1,3 +1,4 @@
+import { applySSS, GRASS_SSS } from './sss';
 import { makePaint } from './matte';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -126,6 +127,8 @@ export function buildCity(scene: THREE.Scene, skyEnv: THREE.Texture): City {
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex(), roughness: 0.9 });
   const parkMat = new THREE.MeshStandardMaterial({ color: 0x1d3a2a, roughness: 1 });
   const medianMat = new THREE.MeshStandardMaterial({ color: 0x33423b, roughness: 0.95 });
+  applySSS(parkMat, GRASS_SSS);
+  applySSS(medianMat, { ...GRASS_SSS, strength: 0.4 });
 
   const HB = P / 2 - W; // block half-size
   const parkSet = new Set(['1,2', '2,1']);

@@ -1,3 +1,4 @@
+import { applySSS, LEAF_SSS } from './sss';
 import * as THREE from 'three';
 import { mulberry32, makeCanvas } from './math';
 
@@ -454,6 +455,7 @@ function materials(sp: Species) {
     // the baked outward normals are valid on both faces: undo the automatic back-face flip
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n normal *= faceDirection;\n#endif');
   };
+  applySSS(leaf, LEAF_SSS);
   m = { bark, leaf };
   mats.set(sp, m);
   return m;

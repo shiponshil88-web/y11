@@ -1,3 +1,4 @@
+import { applySSS, SAND_SSS } from './sss';
 import * as THREE from 'three';
 import { terrainH, DX0, DX1, DZ } from './desertCore';
 import { vnoise } from './noise';
@@ -57,6 +58,7 @@ export class DesertTerrain {
       vertexColors: true, normalMap: nm, normalScale: new THREE.Vector2(0.85, 0.85), roughness: 1, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     });
+    applySSS(this.material, SAND_SSS);
     this.group.name = 'desertTerrain';
     parent.add(this.group);
   }

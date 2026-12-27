@@ -1,3 +1,4 @@
+import { applySSS, LEAF_SSS } from './sss';
 import { makeMatte } from './matte';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -122,6 +123,7 @@ export function buildDealership(root: THREE.Group, obstacles: Obstacle[], skyEnv
     leaf: std({ color: 0x24573a, roughness: 0.9 }),
     lampShade: new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffc46b, emissiveIntensity: 1.6 }),
   };
+  applySSS(M.leaf, LEAF_SSS);
   const poolMat = (c: number) => new THREE.MeshBasicMaterial({ map: glowTex, color: c, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
   const poolW = poolMat(0xffd9a0), poolC = poolMat(0x5fd4ff), poolO = poolMat(0xff8a3a);
   const glowMats: THREE.MeshStandardMaterial[] = []; // emissive sign / screen materials (day/night level)

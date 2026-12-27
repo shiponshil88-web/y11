@@ -1,3 +1,4 @@
+import { applySSS, SKIN_SSS } from './sss';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -32,13 +33,22 @@ export interface Human {
 }
 
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.04 });
+mat.customProgramCacheKey = () => 'human-skin-v1';
+mat.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float aSkin;\nvarying float vSkin;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = aSkin;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSkin;');
+};
+applySSS(mat, { ...SKIN_SSS, mask: 'vSkin' });
 
-const paint = (g: THREE.BufferGeometry, hex: string) => {
+const paint = (g: THREE.BufferGeometry, hex: string, skin = false) => {
   const c = new THREE.Color(hex);
   const n = g.attributes.position.count;
   const a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  g.setAttribute('aSkin', new THREE.BufferAttribute(new Float32Array(n).fill(skin ? 1 : 0), 1)); // subsurface-scattering mask
   return g;
 };
 const at = (g: THREE.BufferGeometry, x: number, y: number, z: number) => { g.translate(x, y, z); return g; };
@@ -46,7 +56,7 @@ const merge = (gs: THREE.BufferGeometry[]) => {
   // primitives are a mix of indexed / non-indexed: normalise so every attribute set matches
   const flat = gs.map((x) => {
     const n = x.index ? x.toNonIndexed() : x;
-    for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color') n.deleteAttribute(k);
+    for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color' && k !== 'aSkin') n.deleteAttribute(k);
     return n;
   });
   const g = mergeGeometries(flat, false)!;
@@ -83,7 +93,7 @@ export function buildHuman(look: HumanLook): Human {
   if (look.jacket) tg.push(paint(at(new THREE.BoxGeometry(0.06, 0.5, 0.262), 0, 0.31, 0), look.topAccent)); // zip / stripe
   else tg.push(paint(at(new THREE.BoxGeometry(0.447, 0.07, 0.255), 0, 0.5, 0), look.topAccent)); // shirt yoke band
   tg.push(paint(at(new THREE.BoxGeometry(0.43, 0.06, 0.245), 0, 0.03, 0), '#1b1f27')); // belt
-  tg.push(paint(at(new THREE.CylinderGeometry(0.055, 0.065, 0.08, 8), 0, 0.62, 0), look.skin)); // neck
+  tg.push(paint(at(new THREE.CylinderGeometry(0.055, 0.065, 0.08, 8), 0, 0.62, 0), look.skin, true)); // neck
   if (look.backpack) {
     tg.push(paint(at(new RoundedBoxGeometry(0.34, 0.42, 0.16, 2, 0.05), 0, 0.33, 0.2), look.topAccent));
     tg.push(paint(at(new THREE.BoxGeometry(0.3, 0.05, 0.02), 0, 0.5, 0.285), '#111'));
@@ -93,10 +103,10 @@ export function buildHuman(look: HumanLook): Human {
   // ---- head
   const head = pivot(torso, 0, 0.77, 0);
   const hg: THREE.BufferGeometry[] = [];
-  hg.push(paint(new THREE.SphereGeometry(0.125, 14, 12), look.skin));
+  hg.push(paint(new THREE.SphereGeometry(0.125, 14, 12), look.skin, true));
   hg.push(paint(at(new THREE.BoxGeometry(0.03, 0.026, 0.02), -0.045, 0.012, -0.115), '#12151c')); // eyes
   hg.push(paint(at(new THREE.BoxGeometry(0.03, 0.026, 0.02), 0.045, 0.012, -0.115), '#12151c'));
-  hg.push(paint(at(new THREE.BoxGeometry(0.03, 0.04, 0.03), 0, -0.02, -0.122), look.skin));
+  hg.push(paint(at(new THREE.BoxGeometry(0.03, 0.04, 0.03), 0, -0.02, -0.122), look.skin, true));
   const cap = (col: string, brim: boolean, r = 0.138) => {
     const c = new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52);
     c.translate(0, 0.012, 0.004);
@@ -123,8 +133,8 @@ export function buildHuman(look: HumanLook): Human {
     part(merge(up), sh, true, meshes);
     const el = pivot(sh, 0, -0.29, 0);
     const lo: THREE.BufferGeometry[] = [];
-    lo.push(paint(at(new THREE.CapsuleGeometry(0.05, 0.16, 3, 8), 0, -0.12, 0), look.jacket ? look.top : look.skin));
-    lo.push(paint(at(new THREE.SphereGeometry(0.056, 8, 6), 0, -0.275, 0), look.jacket ? '#111827' : look.skin)); // hand / glove
+    lo.push(paint(at(new THREE.CapsuleGeometry(0.05, 0.16, 3, 8), 0, -0.12, 0), look.jacket ? look.top : look.skin, !look.jacket));
+    lo.push(paint(at(new THREE.SphereGeometry(0.056, 8, 6), 0, -0.275, 0), look.jacket ? '#111827' : look.skin, !look.jacket)); // hand / glove
     part(merge(lo), el, false, meshes);
     return [sh, el] as const;
   };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { glowTex, beamTexture } from './shared';
+import { glowTex } from './shared';
 import { buildPlayerCar } from './playerCar';
 
 const WHEEL_R = 0.36;
@@ -17,10 +17,6 @@ export const underMats = ['#00f0ff', '#ff2bd6', '#8b5cf6'].map(
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
     })
 );
-export const beamMat = new THREE.MeshBasicMaterial({
-  map: beamTexture, color: 0xd7ecff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
-  polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
-});
 /* soft dark contact shadow: radial-gradient texture on a MeshBasicMaterial plane that sits just above the road */
 function shadowTexture() {
   const cv = document.createElement('canvas');
@@ -115,10 +111,5 @@ export function buildPlayer() {
   ug.position.y = 0.09;
   ug.renderOrder = 5;
   player.add(ug);
-  const beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 36), beamMat);
-  beam.rotation.x = -Math.PI / 2;
-  beam.position.set(0, 0.1, -20.5);
-  beam.renderOrder = 6;
-  player.add(beam);
   return player;
 }

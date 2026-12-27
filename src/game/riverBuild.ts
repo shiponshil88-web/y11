@@ -1,3 +1,4 @@
+import { sssUniforms } from './sss';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainH } from './route';
@@ -89,6 +90,7 @@ const WATER_VS = /* glsl */ `
 const WATER_FS = /* glsl */ `
   uniform float uTime; uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSunDir; uniform vec3 uSunCol;
   uniform float uSunGlow; uniform float uSunVis; uniform float uLight;
+  uniform vec3 uSssSun;
   varying vec3 vW; varying float vEdge; varying float vDepth; varying float vSlope; varying vec2 vDir;
   #include <fog_pars_fragment>
   float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -132,6 +134,11 @@ const WATER_FS = /* glsl */ `
     vec3 col = mix(body, skyCol(r), clamp(F * 0.95 + 0.05, 0.0, 1.0));
     float sd = max(dot(r, normalize(uSunDir)), 0.0);
     col += uSunCol * (pow(sd, 600.0) * 12.0 + pow(sd, 90.0) * 0.7 + pow(sd, 12.0) * 0.08 * uSunGlow) * uSunVis;
+
+    // subsurface scattering: emerald glow through the shallows along the banks, strongest looking into the sun
+    float facing = pow(max(dot(normalize(I.xz), normalize(uSunDir.xz + 1e-4)), 0.0), 3.0);
+    float shallow = max(exp(-vDepth * 1.8), smoothstep(0.4, 0.95, vEdge));
+    col += uSssSun * vec3(0.04, 0.46, 0.27) * shallow * (0.16 + 0.6 * facing) * (1.0 - F);
 
     // foam: churned white water on the rapids + a lacy fringe along the banks
     float fn = vn(p * 3.1 - fl * t * 1.6) * 0.6 + vn(p * 7.3 - fl * t * 2.3 + 4.0) * 0.4;
@@ -307,6 +314,7 @@ export function buildRivers(root: THREE.Group): RiverRig {
     uTime: { value: 0 }, uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSunGlow: { value: 0 }, uSunVis: { value: 1 }, uLight: { value: 1 },
   }]);
+  U.uSssSun = sssUniforms.uSssSun; // shared (merge() would have cloned it)
   const waterMat = new THREE.ShaderMaterial({
     uniforms: U, vertexShader: WATER_VS, fragmentShader: WATER_FS, transparent: true, depthWrite: false, fog: true,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,

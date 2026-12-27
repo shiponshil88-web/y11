@@ -1,8 +1,7 @@
-import { radialTex, beamTex } from './textures';
+import { radialTex } from './textures';
 
 /** textures shared across modules (created once) */
 export const glowTex = radialTex();
-export const beamTexture = beamTex();
 
 /* ------------------------------------------------------------------ engine <-> React bridge (full-screen map) */
 export type MapPt = [number, number];

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { carMaterials, carPaint, diffuser, exhaustPipe, headlightUnit, hoodVent, mergeStatic, recessedGrille, sideMirror, uvBox, wheelFactory } from './carDetail';
 
 /**
  * Player car: a 4-door luxury sports sedan, built true-to-scale (1 unit = 1 metre).
@@ -147,13 +148,11 @@ export function buildPlayerCar(mats: CarMats) {
   car.add(show);
 
   /* ---------------------------------------------------------------- materials */
-  const paint = new THREE.MeshPhysicalMaterial({ color: 0xa8123f, metalness: 0.62, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.14, envMapIntensity: 1.15 });
+  const paint = carPaint(0xa8123f);
+  const M = carMaterials(0xc8102e, 0xd5dbe3);
   const black = new THREE.MeshStandardMaterial({ color: 0x07080b, roughness: 0.35, metalness: 0.4 });
   const matte = new THREE.MeshStandardMaterial({ color: 0x0a0b0e, roughness: 0.85, metalness: 0.1 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ec, roughness: 0.3, metalness: 0.55 });
-  const gun = new THREE.MeshStandardMaterial({ color: 0x4a515c, roughness: 0.4, metalness: 0.5 });
-  const tyre = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.92, metalness: 0 });
-  const caliper = new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.4, metalness: 0.4 });
+  const chrome = M.chrome;
   const glass = new THREE.MeshStandardMaterial({
     color: 0x0c141f, roughness: 0.06, metalness: 0.7, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.FrontSide,
   });
@@ -161,7 +160,6 @@ export function buildPlayerCar(mats: CarMats) {
   const showDark = new THREE.MeshBasicMaterial({ color: 0x05070a, side: THREE.BackSide });
   const showSeat = new THREE.MeshStandardMaterial({ color: 0x0e1014, roughness: 0.9 });
   const arch = new THREE.MeshBasicMaterial({ color: 0x030304, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-  const lensDark = new THREE.MeshStandardMaterial({ color: 0x0a0d12, roughness: 0.1, metalness: 0.8 });
 
   const put = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, parent: THREE.Object3D = car) => { o.position.set(x, y, z); parent.add(o); return o; };
   const mesh = (geo: THREE.BufferGeometry, m: THREE.Material, cast = false) => { const o = new THREE.Mesh(geo, m); o.castShadow = cast; return o; };
@@ -215,38 +213,40 @@ export function buildPlayerCar(mats: CarMats) {
   for (const s of [-1, 1]) {
     for (const z of [-0.5, 0.52, 1.16]) shut(z, 0.3, 0.88, s);
     for (const z of [0.0, 0.88]) rbox(0.012, 0.024, 0.15, 0.006, chrome, s * (sideX(z, 0.8) + 0.008), 0.8, z + 0.02); // door handles
-    box(0.02, 0.05, 2.2, black, s * (sideX(0.05, 0.24) - 0.003), 0.235, 0.02); // sill trim
+    put(mesh(uvBox(0.035, 0.07, 2.2), M.carbon), s * (sideX(0.05, 0.24) + 0.002), 0.235, 0.02); // carbon side skirt
     // side mirrors (the left one is visible from the cockpit through the side window)
-    const mx = s * 0.99, my = 0.965, mz = -0.62;
-    const housing = mesh(new THREE.SphereGeometry(1, 20, 14), paint, true);
-    housing.scale.set(0.055, 0.045, 0.1);
-    put(housing, mx, my, mz);
-    const mg = mesh(new THREE.PlaneGeometry(0.1, 0.075), mirrorGlass);
-    mg.rotation.y = -s * 0.2;
-    put(mg, mx, my, mz + 0.097);
-    box(0.1, 0.02, 0.05, black, s * 0.93, 0.9, mz + 0.02);
+    sideMirror(car, M, paint, mirrorGlass, s, s * 1.04, 0.972, -0.62);
   }
 
-  /* ---------------------------------------------------------------- nose: grille, LED headlights, splitter */
-  box(0.78, 0.15, 0.05, black, 0, 0.43, -2.275);
-  for (let i = 0; i < 5; i++) box(0.74, 0.006, 0.02, chrome, 0, 0.375 + i * 0.03, -2.3);
-  rbox(0.07, 0.07, 0.02, 0.01, chrome, 0, 0.46, -2.305); // badge
-  box(0.045, 0.012, 0.025, black, 0, 0.46, -2.31);
-  box(1.3, 0.06, 0.05, black, 0, 0.3, -2.22); // lower intake
-  box(1.3, 0.02, 0.16, black, 0, 0.2, -2.1); // splitter
+  /* ---------------------------------------------------------------- nose: recessed mesh grille, projector headlights, splitter */
+  recessedGrille(car, M, 0.72, 0.13, 0.43, -2.29);
+  rbox(0.07, 0.05, 0.02, 0.01, chrome, 0, 0.545, -2.272); // badge
+  box(0.045, 0.01, 0.025, black, 0, 0.545, -2.277);
+  recessedGrille(car, M, 1.12, 0.055, 0.29, -2.215, M.carbon); // lower intake
+  put(mesh(uvBox(1.42, 0.022, 0.22), M.carbon), 0, 0.2, -2.12); // splitter
   for (const s of [-1, 1]) {
-    box(0.22, 0.08, 0.05, black, s * 0.66, 0.31, -2.16).rotation.y = -s * 0.4; // corner intakes
-    const hl = new THREE.Group();
-    hl.position.set(s * 0.6, 0.6, -2.15);
+    put(mesh(uvBox(0.035, 0.07, 0.2), M.carbon), s * 0.71, 0.225, -2.11); // splitter end plates
+    const corner = new THREE.Group();
+    corner.position.set(s * 0.69, 0.31, -2.16);
+    corner.rotation.y = -s * 0.4;
+    car.add(corner);
+    recessedGrille(corner, M, 0.17, 0.065, 0, -0.012, M.carbon); // corner intakes
+    const hl = headlightUnit(M, mats.head, 0.4);
+    hl.position.set(s * 0.6, 0.6, -2.19);
     hl.rotation.y = -s * 0.5;
     car.add(hl);
-    rbox(0.4, 0.062, 0.1, 0.02, lensDark, 0, 0, 0, hl); // slim housing
-    box(0.36, 0.014, 0.012, mats.head, 0, 0.012, -0.05, hl); // LED daytime-running strip
-    for (let i = 0; i < 3; i++) box(0.05, 0.022, 0.012, mats.head, -0.1 + i * 0.1, -0.014, -0.05, hl); // projector LEDs
-    box(0.4, 0.006, 0.1, chrome, 0, 0.034, 0, hl);
   }
 
-  /* ---------------------------------------------------------------- tail: LED taillights, lip spoiler, exhaust, diffuser */
+  /* ---------------------------------------------------------------- hood vents, following the skin of the bonnet */
+  const hoodY = (z: number, x: number) => {
+    const [yt, yb, w, dip] = BODY(z);
+    const h = ringHalf(HULL, w, yb, yt, dip);
+    const [x6, y6] = h[h.length - 2], y7 = h[h.length - 1][1];
+    return y7 + (y6 - y7) * Math.min(1, Math.abs(x) / x6);
+  };
+  for (const s of [-1, 1]) hoodVent(car, M, paint, s * 0.34, hoodY(-1.6, 0.34), -1.6, (hoodY(-1.45, 0.34) - hoodY(-1.75, 0.34)) / 0.3, s * 0.07);
+
+  /* ---------------------------------------------------------------- tail: LED taillights, lip spoiler, twin exhausts, diffuser */
   box(0.62, 0.022, 0.03, mats.tail, 0, 0.8, 2.292); // light bar across the boot
   for (const s of [-1, 1]) {
     const tl = new THREE.Group();
@@ -255,14 +255,10 @@ export function buildPlayerCar(mats: CarMats) {
     car.add(tl);
     rbox(0.56, 0.1, 0.07, 0.025, mats.tail, 0, 0, 0, tl);
     box(0.56, 0.012, 0.072, black, 0, 0.05, 0, tl);
-    // tubular exhaust tips
-    const tip = mesh(new THREE.CylinderGeometry(0.046, 0.05, 0.14, 24, 1, true), chrome);
-    tip.rotation.x = Math.PI / 2;
-    put(tip, s * 0.55, 0.29, 2.27);
-    put(mesh(new THREE.CircleGeometry(0.04, 20), new THREE.MeshBasicMaterial({ color: 0x020203 })), s * 0.55, 0.29, 2.24);
+    put(mesh(new RoundedBoxGeometry(0.34, 0.11, 0.08, 2, 0.03), M.dark), s * 0.56, 0.29, 2.23); // exhaust surround
+    for (const x of [0.49, 0.63]) exhaustPipe(car, M, s * x, 0.29, 2.25, 0.048);
   }
-  box(1.25, 0.1, 0.14, black, 0, 0.255, 2.23); // diffuser
-  for (let i = -3; i <= 3; i++) box(0.012, 0.08, 0.16, matte, i * 0.16, 0.25, 2.25);
+  diffuser(car, M, 0.8, 0.27, 2.31);
   const lip = rbox(1.38, 0.032, 0.17, 0.012, paint, 0, 0.945, 2.045);
   lip.rotation.x = 0.16; lip.castShadow = true; // subtle ducktail lip on the boot
   for (const s of [-1, 1]) rbox(0.03, 0.05, 0.17, 0.01, paint, s * 0.68, 0.94, 2.045).rotation.x = 0.16;
@@ -305,34 +301,8 @@ export function buildPlayerCar(mats: CarMats) {
   put(swh, -0.36, 0.8, -0.38, show);
 
   /* ---------------------------------------------------------------- wheels (centre y = 0.34 -> tyre contact exactly at y = 0) */
-  const tyreGeo = new THREE.LatheGeometry(
-    [[0.21, -0.125], [0.29, -0.125], [0.328, -0.108], [0.34, -0.07], [0.34, 0.07], [0.328, 0.108], [0.29, 0.125], [0.21, 0.125]].map(([r, h]) => new THREE.Vector2(r, h)), 32
-  );
-  tyreGeo.rotateZ(-Math.PI / 2); // lathe axis (y) -> car x axis
-  const rimBarrel = new THREE.CylinderGeometry(0.235, 0.235, 0.24, 28, 1, true).rotateZ(Math.PI / 2);
-  const rimLip = new THREE.TorusGeometry(0.236, 0.011, 8, 32).rotateY(Math.PI / 2);
-  const discGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.026, 28).rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.03, 16).rotateZ(Math.PI / 2);
-  const dishGeo = new THREE.CircleGeometry(0.235, 28).rotateY(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.02, 0.2, 0.05);
-  const makeWheel = () => {
-    const w = new THREE.Group();
-    w.add(mesh(tyreGeo, tyre, true));
-    w.add(mesh(rimBarrel, gun));
-    put(mesh(rimLip, chrome), 0.118, 0, 0, w);
-    put(mesh(discGeo, gun), 0.03, 0, 0, w);
-    put(mesh(dishGeo, matte), 0.075, 0, 0, w); // dark dish behind the spokes
-    box(0.03, 0.09, 0.06, caliper, 0.04, 0.17, 0, w);
-    put(mesh(hubGeo, chrome), 0.108, 0, 0, w);
-    for (let k = 0; k < 5; k++) {
-      const piv = new THREE.Group();
-      piv.rotation.x = (k / 5) * Math.PI * 2;
-      w.add(piv);
-      put(mesh(spokeGeo, chrome), 0.1, 0.135, 0, piv);
-    }
-    return w;
-  };
-  const AXLE_X = 0.84;
+  const makeWheel = wheelFactory(M, WHEEL_RADIUS, 5);
+  const AXLE_X = 0.875; // rotor, caliper and spokes stand proud of the flank
   const archGeo = new THREE.CircleGeometry(0.385, 32, -0.5, Math.PI + 1.0);
   const flareGeo = new THREE.TorusGeometry(0.388, 0.016, 8, 32, Math.PI + 1.0).rotateZ(-0.5);
   for (const s of [-1, 1])
@@ -358,6 +328,9 @@ export function buildPlayerCar(mats: CarMats) {
   shadow.renderOrder = 4;
   shadow.name = 'contactShadow';
   car.add(shadow);
+
+  car.userData.lamps = { x: 0.6, y: 0.66, z: -2.22 };
+  mergeStatic(car);
 
   return car;
 }

@@ -1,3 +1,4 @@
+import { applySSS, LEAF_SSS } from './sss';
 import * as THREE from 'three';
 import { palmTemplates } from './beach';
 
@@ -9,6 +10,7 @@ export function makePalms(parent: THREE.Object3D, spots: PalmSpot[]) {
   const { trunk, fronds } = palmTemplates();
   const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const frondMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
+  applySSS(frondMat, LEAF_SSS);
   const it = new THREE.InstancedMesh(trunk, trunkMat, spots.length);
   const ifr = new THREE.InstancedMesh(fronds, frondMat, spots.length);
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), m = new THREE.Matrix4();
